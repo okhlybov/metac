@@ -163,8 +163,8 @@ x.unit(f"{type.binary_search}(), {type.lower_bound}(), {type.upper_bound}(): bin
 
 x.setup(f"""
   {t1.definition};
-  {type.create(t1)};
   {t2.definition};
+  {type.create(t1)};
   {type.create(t2)};
 """)
 x.cleanup(f"""
@@ -236,14 +236,14 @@ arr_out = type.variable("arr_out")
 
 xl.setup(f"""
   {tl.definition};
-  {list_t.create(tl)};
   {arr1.definition};
+  {arr2.definition};
+  {arr_out.definition};
+  {list_t.create(tl)};
   {type.create(arr1)};
   {type.fill(arr1, 10)};
-  {arr2.definition};
   {type.create(arr2)};
   {type.fill(arr2, 20)};
-  {arr_out.definition};
   {type.create(arr_out)};
 """)
 xl.cleanup(f"""

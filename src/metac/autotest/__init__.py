@@ -118,13 +118,15 @@ class Type(Unit):
   def unit(self, tag, code):
     desc = f"{self.type}: {tag}".replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
     self.codes.append(f"""
+      test_start();
       {{
-        test_start();
         {self._setup}
-        {code}
+        {{
+          {code}
+        }}
         {self._cleanup}
-        test_end("{desc}");
       }}
+      test_end("{desc}");
     """)
 
 
@@ -160,9 +162,10 @@ code = metac.module.Code(
     static const char* current_y = NULL;
 
     static void print_yaml_escaped(const char* val) {
+      const char* p;
       if (!val) return;
       putchar('\'');
-      for (const char* p = val; *p; ++p) {
+      for (p = val; *p; ++p) {
         if (*p == '\'') {
           putchar('\'');
           putchar('\'');

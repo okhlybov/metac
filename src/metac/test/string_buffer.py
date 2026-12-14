@@ -67,18 +67,22 @@ x.unit(f"{type.push_int}(): push numeric integer types", f"""
 """)
 
 x.unit(f"{type.push_double}(): push floating point numbers", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   {type.push_double(t, 3.14)};
   {type.push_char(t, "','")};
   {type.push_long_double(t, "2.718L")};
   TEST_EQUAL_CHARS( {type.view(t)}, "3.14,2.718" );
+#endif
 """)
 
 x.unit(f"{type.push_format}(): push formatted string", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   int ret;
   ret = {type.push_format(t, s("%s = %d"), s("count"), 5)};
   if(ret >= 0) {{
     TEST_EQUAL_CHARS( {type.view(t)}, "count = 5" );
   }}
+#endif
 """)
 
 x.unit(f"{type.take}(): extract owned string and reset buffer", f"""

@@ -27,40 +27,48 @@ x.unit(f"{type.empty}(): initial string is empty", f"""
 """)
 
 x.unit(f"{type.format}(): format simple text", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   int n = {type.format(s, '"Hello %s!"', '"world"')};
   TEST_EQUAL( n, 12 );
   TEST_EQUAL( {type.size(s)}, 12 );
   TEST_EQUAL_CHARS( {s}, "Hello world!" );
   TEST_FALSE( {type.empty(s)} );
+#endif
 """)
 
 x.unit(f"{type.format}(): format numbers and multiple specifiers", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   int n = {type.format(s, '"%d + %d = %d, hex: 0x%x"', 10, 20, 30, 255)};
   TEST_TRUE( n > 0 );
   TEST_EQUAL_CHARS( {s}, "10 + 20 = 30, hex: 0xff" );
+#endif
 """)
 
 x.unit(f"{type.format}(): overwrite existing formatted string", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   {type.format(s, '"first: %d"', 1)};
   TEST_EQUAL_CHARS( {s}, "first: 1" );
   {type.format(s, '"second: %s"', '"overwritten"')};
   TEST_EQUAL_CHARS( {s}, "second: overwritten" );
   {type.format(s, '"third: %d %d %d"', 1, 2, 3)};
   TEST_EQUAL_CHARS( {s}, "third: 1 2 3" );
+#endif
 """)
 
 x.unit(f"{type.format}(): self-referencing format argument", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   {type.format(s, '"base"')};
   {type.format(s, '"[%s]"', s)};
   TEST_EQUAL_CHARS( {s}, "[base]" );
   {type.format(s, '"prefix-%s-suffix"', s)};
   TEST_EQUAL_CHARS( {s}, "prefix-[base]-suffix" );
+#endif
 """)
 
 x.unit(f"{type.copy}(): copy formatted string", f"""
   {s2.definition};
+  {s} = {type.new('"copy me 99"')};
   {type.create(s2)};
-  {type.format(s, '"copy me %d"', 99)};
   {type.copy(s2, s)};
   TEST_TRUE( {type.equal(s, s2)} );
   TEST_EQUAL_CHARS( {s2}, "copy me 99" );

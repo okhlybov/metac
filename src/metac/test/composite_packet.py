@@ -71,8 +71,8 @@ x.unit(f"{type.clear}(): clear packet of composite elements", f"""
 
 x.setup(f"""
   {t1.definition};
-  {type.create(t1)};
   {t2.definition};
+  {type.create(t1)};
   {type.create(t2)};
 """)
 x.cleanup(f"""

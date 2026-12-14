@@ -83,6 +83,9 @@ class Ctx:
   def locs(self, n):
     return " ".join(self.ek.decl(f"e{i}", self.ek.values[i]) for i in range(n)) if self.ek.decl else str()
 
+  def locs_init(self, n):
+    return " ".join(self.ek.local_init(f"e{i}", self.ek.values[i]) for i in range(n)) if self.ek.local_init else str()
+
   def locs_free(self, n):
     return " ".join(self.ek.local_destroy(f"e{i}") for i in range(n)) if self.ek.local_destroy else str()
 
@@ -128,7 +131,7 @@ class Ctx:
       return
     head = f"{self.t.definition}; {self.locs(nlocs)}"
     tail = f"{self.destruct()}; {self.locs_free(nlocs)}"
-    self.x.unit(tag, f"{head};\n{construct};\n{body}\n{tail}\n")
+    self.x.unit(tag, f"{head}\n{construct}; {self.locs_init(nlocs)}\n{{\n{body}\n}}\n{tail}\n")
 
   def value_unit(self, tag, body, nlocs=0, raw=False):
     # like unit() but for units managing both t and t2; raw units leave t2
@@ -144,7 +147,7 @@ class Ctx:
       return
     head = f"{self.t.definition}; {self.t2.definition}; {self.locs(nlocs)}"
     tail = f"{self.destruct()}; {self.destruct(self.t2)}; {self.locs_free(nlocs)}"
-    self.x.unit(tag, f"{head};\n{c1}; {c2};\n{body}\n{tail}\n")
+    self.x.unit(tag, f"{head}\n{c1}; {c2}; {self.locs_init(nlocs)}\n{{\n{body}\n}}\n{tail}\n")
 
 
 # --------------------------------------------------------------------------- #
@@ -208,7 +211,7 @@ def emit_value(ctx):
             f"TEST_EQUAL({ek.counter}, 3);",
             ctx.locs_free(3)]
     x.unit("destroy(): releases every held element",
-           f"{ctx.t.definition}; {ctx.locs(3)};\n{ctx.construct()};\n" + "\n".join(body) + "\n")
+           f"{ctx.t.definition}; {ctx.locs(3)}\n{ctx.construct()}; {ctx.locs_init(3)}\n" + "\n".join(body) + "\n")
 
 
 # --------------------------------------------------------------------------- #
@@ -427,8 +430,9 @@ def _emit_algebra(ctx, a0, a1, a2):
   result_set = T.variable("result_set")
 
   def create_op_unit(name, op_attr, tfill, ofill, call_stmt, asserts):
-    lines = [f"{other.definition}; {T.create(other)};",
-             f"{result_set.definition};"]
+    lines = [f"{other.definition};",
+             f"{result_set.definition};",
+             f"{T.create(other)};"]
     lines += [ctx.fill(i) for i in tfill]
     lines += [f"{getattr(T, f_)(other, ctx.earg(i))};" for f_, i in ofill]
     lines.append(call_stmt)
@@ -519,33 +523,34 @@ def emit_set(ctx):
   if ctx.fill_attr and getattr(T, "range", None) is not None:
     r = T.range.variable("r")
     walk = f"for({r} = {T.range.new(ctx.t)}; !{T.range.empty(r)}; {T.range.move_front(r)})"
-    count_body = [ctx.fill(0), ctx.fill(1), ctx.fill(2),
-                  "size_t n = 0;",
-                  f"{r.definition}; {walk} {{ ++n; }}",
+    count_body = ["size_t n = 0;", f"{r.definition};",
+                  ctx.fill(0), ctx.fill(1), ctx.fill(2),
+                  f"{walk} {{ ++n; }}",
                   f"TEST_EQUAL(n, 3);"]
     ctx.unit("range(): traverse all elements exactly once", "\n".join(count_body), nlocs=3)
 
     if ek.numeric:
-      mask_body = [ctx.fill(0), ctx.fill(1), ctx.fill(2),
-                   "unsigned mask = 0;",
-                   f"{r.definition}; {walk} {{ mask |= 1u << {T.range.front(r)}; }}",
+      mask_body = ["unsigned mask = 0;", f"{r.definition};",
+                   ctx.fill(0), ctx.fill(1), ctx.fill(2),
+                   f"{walk} {{ mask |= 1u << {T.range.front(r)}; }}",
                    "TEST_EQUAL(mask, 0x7);"]
       ctx.unit("range(): visit each distinct element", "\n".join(mask_body), nlocs=3)
 
     if ek.numeric and T.orderable:
-      sorted_body = [ctx.fill(0), ctx.fill(2), ctx.fill(1),
-                     "int prev = -1; size_t n = 0;",
-                     f"{r.definition}; {walk} {{ int v = {T.range.front(r)}; TEST_TRUE(prev < v); prev = v; ++n; }}",
+      sorted_body = ["int prev = -1; size_t n = 0;", f"{r.definition};",
+                     ctx.fill(0), ctx.fill(2), ctx.fill(1),
+                     f"{walk} {{ int v = {T.range.front(r)}; TEST_TRUE(prev < v); prev = v; ++n; }}",
                      "TEST_EQUAL(n, 3);"]
       ctx.unit("range(): ordered traversal", "\n".join(sorted_body), nlocs=3)
 
   # Churn: repeated scatter/gather must not lose or duplicate elements
   if ek.numeric and active(T, "put") and active(T, "remove") and active(T, "contains"):
     i = "i"
-    churn = [f"for(size_t {i} = 0; {i} < 100; ++{i}) {ctx.call('put', ctx.t, f'({i}*37) % 100')};",
+    churn = [f"size_t {i};",
+             f"for({i} = 0; {i} < 100; ++{i}) {ctx.call('put', ctx.t, f'({i}*37) % 100')};",
              f"TEST_EQUAL({ctx.call('size', ctx.t)}, 100);",
-             f"for(size_t {i} = 0; {i} < 100; ++{i}) TEST_TRUE({ctx.call('contains', ctx.t, f'({i}*37) % 100')});",
-             f"for(size_t {i} = 0; {i} < 100; ++{i}) TEST_TRUE({ctx.call('remove', ctx.t, f'({i}*37) % 100')});",
+             f"for({i} = 0; {i} < 100; ++{i}) TEST_TRUE({ctx.call('contains', ctx.t, f'({i}*37) % 100')});",
+             f"for({i} = 0; {i} < 100; ++{i}) TEST_TRUE({ctx.call('remove', ctx.t, f'({i}*37) % 100')});",
              f"TEST_TRUE({ctx.call('empty', ctx.t)});"]
     ctx.unit("put()/remove(): churn without loss", "\n".join(churn))
 
@@ -555,10 +560,11 @@ def emit_set(ctx):
   from metac.intrusive_hash_set import Set as IntrusiveHashSet
   if ek.numeric and isinstance(T, IntrusiveHashSet) and active(T, "put") and active(T, "remove") and active(T, "contains"):
     i = "i"
-    compaction = [f"for(size_t {i} = 0; {i} < 200; ++{i}) {{ {ctx.call('put', ctx.t, f'({i}*37) % 200')}; {ctx.call('remove', ctx.t, f'({i}*37) % 200')}; }}",
+    compaction = [f"size_t {i};",
+                  f"for({i} = 0; {i} < 200; ++{i}) {{ {ctx.call('put', ctx.t, f'({i}*37) % 200')}; {ctx.call('remove', ctx.t, f'({i}*37) % 200')}; }}",
                   f"TEST_EQUAL({ctx.call('size', ctx.t)}, 0);",
                   "TEST_TRUE(t.tombstones < t.capacity);",
-                  f"for(size_t {i} = 0; {i} < 20; ++{i}) TEST_FALSE({ctx.call('contains', ctx.t, f'({i}*37) % 200')});",
+                  f"for({i} = 0; {i} < 20; ++{i}) TEST_FALSE({ctx.call('contains', ctx.t, f'({i}*37) % 200')});",
                   f"TEST_TRUE({ctx.call('put', ctx.t, ctx.earg(0))});",
                   f"TEST_TRUE({ctx.call('put', ctx.t, ctx.earg(1))});",
                   f"TEST_EQUAL({ctx.call('size', ctx.t)}, 2);",
@@ -621,9 +627,9 @@ def emit_mapping(ctx):
   if getattr(T, "range", None) is not None:
     r = T.range.variable("r")
     walk = f"for({r} = {T.range.new(ctx.t)}; !{T.range.empty(r)}; {T.range.move_front(r)})"
-    body = [f"{T.set(ctx.t, k0, '100')};", f"{T.set(ctx.t, k1, '101')};",
-            "size_t n = 0;",
-            f"{r.definition}; {walk} {{ ++n; }}",
+    body = ["size_t n = 0;", f"{r.definition};",
+            f"{T.set(ctx.t, k0, '100')};", f"{T.set(ctx.t, k1, '101')};",
+            f"{walk} {{ ++n; }}",
             f"TEST_EQUAL(n, 2);"]
     ctx.unit("range(): traverse all bindings", "\n".join(body), nlocs=2)
 
@@ -671,9 +677,9 @@ def emit_multiset(ctx):
   if active(T, "equal_range") and getattr(T, "range", None) is not None:
     r = T.range.variable("r")
     ctx.unit("equal_range(): cover all occurrences",
-             "\n".join([f"{ctx.call('put', ctx.t, a0)};", f"{ctx.call('put', ctx.t, a0)};",
-                         f"{r.definition} = {T.equal_range(ctx.t, a0)};",
-                         "size_t n = 0;",
+             "\n".join([f"{r.definition};", "size_t n = 0;",
+                         f"{ctx.call('put', ctx.t, a0)};", f"{ctx.call('put', ctx.t, a0)};",
+                         f"{r} = {T.equal_range(ctx.t, a0)};",
                          f"while(!{T.range.empty(r)}) {{ ++n; {T.range.move_front(r)}; }}",
                          "TEST_EQUAL(n, 2);",
                          f"TEST_EQUAL({ctx.call('count', ctx.t, a0)}, 2);"]), nlocs=1)
@@ -727,14 +733,16 @@ def emit_range(ctx):
   r = T.range.variable("r")
 
   walk = f"for({r} = {T.range.new(ctx.t)}; !{T.range.empty(r)}; {T.range.move_front(r)})"
-  body = [ctx.fill(0), ctx.fill(1), ctx.fill(2), "size_t n = 0;",
-          f"{r.definition}; {walk} {{ ++n; }}",
+  body = ["size_t n = 0;", f"{r.definition};",
+          ctx.fill(0), ctx.fill(1), ctx.fill(2),
+          f"{walk} {{ ++n; }}",
           f"TEST_EQUAL(n, {ctx.call('size', ctx.t)});"]
   ctx.unit("range: forward traversal covers the container", "\n".join(body), nlocs=3)
 
   if isinstance(T.range, DirectAccess) and isinstance(T, Indexable) and not isinstance(T, (SetConcept, Mapping)):
-    body = [ctx.fill(0), ctx.fill(1), ctx.fill(2),
-            f"{r.definition} = {T.range.new(ctx.t)};",
+    body = [f"{r.definition};",
+            ctx.fill(0), ctx.fill(1), ctx.fill(2),
+            f"{r} = {T.range.new(ctx.t)};",
             ek.assert_call(str(T.range.get(r, "1")), 1, "e1"),
             ek.view_obs(str(T.range.view(r, "1")), 1, "e1"),
             f"TEST_EQUAL({T.range.size(r)}, 3);"]
@@ -742,8 +750,9 @@ def emit_range(ctx):
 
   if isinstance(T.range, Backward):
     back = f"while(!{T.range.empty(r)}) {{ ++n; {T.range.move_back(r)}; }}"
-    body = [ctx.fill(0), ctx.fill(1), ctx.fill(2), "size_t n = 0;",
-            f"{r.definition} = {T.range.new(ctx.t)};",
+    body = ["size_t n = 0;", f"{r.definition};",
+            ctx.fill(0), ctx.fill(1), ctx.fill(2),
+            f"{r} = {T.range.new(ctx.t)};",
             back,
             "TEST_EQUAL(n, 3);"]
     ctx.unit("range: backward traversal covers the container", "\n".join(body), nlocs=3)

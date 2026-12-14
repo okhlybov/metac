@@ -102,8 +102,8 @@ x.unit(f"{type.push_back}(): push to !empty deque", f"""
 """)
 
 x.unit(f"{type.pop_front}(): pop from !empty deque", f"""
-  {type.push_front(t, s("world"))};
   char* v;
+  {type.push_front(t, s("world"))};
   v = {type.pop_front(t)};
   TEST_EQUAL_CHARS( v, {s("world")} );
   {cstring.destroy("v")};
@@ -112,8 +112,8 @@ x.unit(f"{type.pop_front}(): pop from !empty deque", f"""
 """)
 
 x.unit(f"{type.pop_back}(): pop from !empty deque", f"""
-  {type.push_back(t, s("world"))};
   char* v;
+  {type.push_back(t, s("world"))};
   v = {type.pop_back(t)};
   TEST_EQUAL_CHARS( v, {s("world")} );
   {cstring.destroy("v")};

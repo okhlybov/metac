@@ -92,7 +92,7 @@ _cstring = String("cstring")
 class ElementKind:
 
   def __init__(self, name, type, values, *, literal, arg, eq, view_obs, assert_call,
-               decl=None, local_destroy=None, counter=None, numeric=False):
+               decl=None, local_init=None, local_destroy=None, counter=None, numeric=False):
     # name doubles as the generated container name prefix (int_vector, comp_rb_set)
     self.name = name
     self.type = _type(type)
@@ -110,9 +110,10 @@ class ElementKind:
     # assert_call(call, index, var) -> C statements asserting a call result equals
     # the sample value and releasing the result when it owns resources
     self.assert_call = assert_call
-    # decl(var, index) -> C statements defining and constructing a local holding
-    # the sample value (None for literal kinds which need no locals)
+    # decl(var, index) -> C declaration of a local holding the sample value
+    # local_init(var, index) -> C statement initializing the declared local
     self.decl = decl
+    self.local_init = local_init
     # local_destroy(var) -> C statement releasing the local (None when the kind owns nothing)
     self.local_destroy = local_destroy
     # C expression of the alive-instances counter (the leak sentinel), if any
@@ -158,10 +159,16 @@ def _cstring_eq(a, b):
 
 
 def _composite_decl(type):
-  create = str(type.create)
   def decl(var, index):
-    return f"{type} {var}; {create}(&{var}, {index});"
+    return f"{type} {var};"
   return decl
+
+
+def _composite_init(type):
+  create = str(type.create)
+  def init(var, index):
+    return f"{create}(&{var}, {index});"
+  return init
 
 
 def _composite_local_destroy(type):
@@ -211,7 +218,7 @@ COMP = ElementKind(
   literal=lambda v: None, arg=_composite_arg,
   eq=_composite_eq(_composite_type), view_obs=_composite_view_obs(_composite_type),
   assert_call=lambda call, index, var: f"{{ at_composite _r = {call}; TEST_TRUE(at_composite_equal(&_r, &{var})); at_composite_destroy(&_r); }}",
-  decl=_composite_decl(_composite_type), local_destroy=_composite_local_destroy(_composite_type),
+  decl=_composite_decl(_composite_type), local_init=_composite_init(_composite_type), local_destroy=_composite_local_destroy(_composite_type),
   counter="at_alive",
 )
 
@@ -222,7 +229,8 @@ ARC = ElementKind(
   view_obs=lambda view, i, var: f"TEST_EQUAL(*{view}, {[10, 20, 30][i]});",
   # Counted handles are spelled int* - the type name is only a doxygen group
   assert_call=lambda call, i, var: f"{{ int* _r = {call}; TEST_EQUAL(*_r, {[10, 20, 30][i]}); at_int_counted_free(_r); }}",
-  decl=lambda var, index: f"int* {var} = 0; {var} = at_int_counted_new(); *{var} = {index};",
+  decl=lambda var, index: f"int* {var};",
+  local_init=lambda var, index: f"{var} = at_int_counted_new(); *{var} = {index};",
   local_destroy=lambda var: f"at_int_counted_free({var});",
 )
 
@@ -233,7 +241,8 @@ REC = ElementKind(
   literal=lambda v: None, arg=_composite_arg,
   eq=_composite_eq(_record_type), view_obs=_composite_view_obs(_record_type),
   assert_call=lambda call, index, var: f"{{ at_record _r = {call}; TEST_TRUE(at_record_equal(&_r, &{var})); at_record_destroy(&_r); }}",
-  decl=lambda var, index: f"at_record {var}; at_record_create(&{var}); at_record_set_tag(&{var}, {index});",
+  decl=lambda var, index: f"at_record {var};",
+  local_init=lambda var, index: f"at_record_create(&{var}); at_record_set_tag(&{var}, {index});",
   local_destroy=_composite_local_destroy(_record_type),
 )
 

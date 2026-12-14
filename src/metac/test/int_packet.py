@@ -126,8 +126,8 @@ x.unit(f"{type.range}(): iterate range forward and backward", f"""
 
 x.setup(f"""
   {t1.definition};
-  {type.create(t1)};
   {t2.definition};
+  {type.create(t1)};
   {type.create(t2)};
 """)
 x.cleanup(f"""

@@ -27,8 +27,8 @@ x.unit(f"{type.hash}(): hash default created record", f"""
 
 x.setup(f"""
   {t1.definition};
-  {type.create(t1)};
   {t2.definition};
+  {type.create(t1)};
   {type.create(t2)};
 """)
 x.cleanup(f"""

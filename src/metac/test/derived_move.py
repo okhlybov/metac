@@ -36,6 +36,7 @@ t2 = type.variable("t2")
 
 x.setup(f"""
   {t1.definition};
+  {t2.definition};
   {type.create(t1)};
 """)
 x.cleanup(f"""
@@ -44,7 +45,6 @@ x.cleanup(f"""
 """)
 
 x.unit(f"{type.move}(): derived move leaves the source pristine", f"""
-  {t2.definition};
   TEST_TRUE( *t1.value == -1 );
   {type.move(t2, t1)};
   TEST_TRUE( *t2.value == -1 );

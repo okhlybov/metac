@@ -82,7 +82,7 @@ x.unit(f"{type.sort}(): sort already sorted vector", f"""
 
 x.setup(f"""
   int i;
-  long long sum;
+  long sum;
   {t.definition};
   {type.create_size(t, 64)};
 """)
@@ -257,8 +257,9 @@ x.unit(f"{type.pop}(): pop elements in LIFO order", f"""
 """)
 
 x.unit(f"{type.data}(): access contiguous buffer", f"""
+  int *data;
   for(i = 0; i < 4; ++i) {type.push(t, "i * 2")};
-  int *data = {type.data(t)};
+  data = {type.data(t)};
   TEST_NOT_NULL( data );
   for(i = 0; i < 4; ++i) TEST_EQUAL( data[i], i * 2 );
 """)

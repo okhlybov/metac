@@ -194,13 +194,29 @@ class Queue(_StructRenderer, Insertable):
         @param[in,out] target the queue to add to
         @param[in] element the element to add
       """) as m:
-      m.code = lambda m: f"""
-        assert(target);
-        if(target->size == target->capacity) {self._grow(m.target)};
-        {self.element.copy(slot_size, m.element)};
-        ++target->size;
-        {self.sift_up(m.target, "target->size - 1")};
-      """
+      def _push_code(m):
+        migrate = self._migrate_element("elements[index]", self.element.variable("target->elements[index]"))
+        return f"""
+          assert(target);
+          if(target->size == target->capacity) {{
+            size_t index, new_capacity;
+            {self._element_p} elements;
+            new_capacity = target->capacity ? target->capacity*2 : 8;
+            elements = {self.memory.allocate(self.element, "new_capacity")};
+            {self.element.copy(self.element.variable("elements[target->size]"), m.element)};
+            for(index = 0; index < target->size; ++index) {{
+              {migrate}
+            }}
+            if(target->elements) {self.memory.free("target->elements")};
+            target->elements = elements;
+            target->capacity = new_capacity;
+          }} else {{
+            {self.element.copy(slot_size, m.element)};
+          }}
+          ++target->size;
+          {self.sift_up(m.target, "target->size - 1")};
+        """
+      m.code = _push_code
 
     with self.method(None, "emplace", {"target": inout(self)} | self.element.constructor_parameters,
       constraint=lambda: self.element.emplaceable and self.element.orderable and (self.element.copyable or self.element.moveable),

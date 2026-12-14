@@ -34,8 +34,8 @@ x.unit(f"{type.push}(): push across the chunk boundaries", f"""
 """)
 
 x.unit(f"{type.pop}(): pop the last element", f"""
-  {type.push(t, s("extra"))};
   char* v;
+  {type.push(t, s("extra"))};
   v = {type.pop(t)};
   TEST_EQUAL_CHARS( v, {s("extra")} );
   {cstring.destroy("v")};

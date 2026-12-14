@@ -1,6 +1,6 @@
 import metac.std as std
 from metac.hash import XorRot
-from metac.core import inout, _type
+from metac.core import inout, _type, can_alias, alias_check
 from metac.core import Composite
 
 
@@ -115,8 +115,9 @@ class Option(Composite):
           for rank, s in enumerate(user_states, start=2):
             chain.append(f"({self._is(s)(e)}) ? {rank} : ")
           return f"({''.join(chain)}1)"
-        m.inline_code = [f"assert(left);", f"assert(right);",
-                         f"int l = {side('(*left)')}, r = {side('(*right)')};",
+        m.inline_code = [f"int l, r;",
+                         f"assert(left);", f"assert(right);",
+                         f"l = {side('(*left)')}; r = {side('(*right)')};",
                          f"if(l != r) return l < r ? -1 : +1;",
                          f"if(l != 1) return 0;",
                          f"return {element.compare(self._slot_var('(*left)'), self._slot_var('(*right)'))};"]
@@ -219,18 +220,24 @@ class Option(Composite):
       """
 
     if element.copyable:
+      self_aliasing = can_alias(element)
+      brief_note = " Engaging with a view of the currently held value is a recognized no-op." if self_aliasing else ""
       with self.method(None, "set", {"target": inout(self), "element": element}, constraint=lambda: element.copyable, brief="Engage with a copy of the element",
-        description="""
+        description=f"""
           Releases the currently held value when present and engages the optional with a
-          copy of the given element.
+          copy of the given element.{brief_note}
 
           @param[in,out] target the optional to engage
           @param[in] element the element to copy
         """) as m:
         engaged_mark = self._mark(self.engaged_state)(e)
         engaged_code = f"\n          {engaged_mark};" if engaged_mark else ""
+        guard = f"""
+          if({self._engaged(e)} && {alias_check(element, self._slot(e), m.element, equal=True)}) return;
+        """ if self_aliasing else ""
         m.inline_code = f"""
           assert(target);
+          {guard}
           if({self._engaged(e)}) {{{destroy_slot};}}
           {element.copy(self._slot_var(e), m.element)};{engaged_code}
         """

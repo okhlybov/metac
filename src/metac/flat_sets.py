@@ -3,7 +3,7 @@ from metac.container import Container, _Range
 from metac.range import DirectAccess
 from metac.bisectable import Bisectable
 from metac.ordered import Ordered
-from metac.core import inout, _StructRenderer, Indirection, Callable
+from metac.core import inout, _StructRenderer, Indirection, Callable, Composite, Primitive, _type
 
 
 #
@@ -28,15 +28,36 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
     return self.element.copyable and self.element.comparable
 
   def _insert_at_code(self, pos_code, pos_var, element_arg):
+    t = _type(self.element)
+    pointer_element = isinstance(t, Composite) and not isinstance(t, (Primitive, Indirection))
+    shift_body = f"""
+      for(i = target->size; i > {pos_var}; --i) {{
+        {self.element.move(self.element.variable("target->elements[i]"), self.element.variable("target->elements[i - 1]"))};
+      }}
+      {self.element.copy(self.element.variable(f"target->elements[{pos_var}]"), element_arg)};
+    """
+    if pointer_element:
+      shift_body = f"""
+        if(target->size > {pos_var} && (size_t)(const void*)({element_arg}) >= (size_t)(const void*)&target->elements[{pos_var}] && (size_t)(const void*)({element_arg}) < (size_t)(const void*)&target->elements[target->size]) {{
+          {self.element} _metac_tmp;
+          {self.element.copy(self.element.variable("_metac_tmp"), element_arg)};
+          for(i = target->size; i > {pos_var}; --i) {{
+            {self.element.move(self.element.variable("target->elements[i]"), self.element.variable("target->elements[i - 1]"))};
+          }}
+          {self.element.move(self.element.variable(f"target->elements[{pos_var}]"), self.element.variable("_metac_tmp"))};
+        }} else {{
+          {shift_body}
+        }}
+      """
     return f"""
       {pos_code}
       if(target->size == target->capacity) {{
         size_t new_capacity = target->capacity == 0 ? 8 : target->capacity * 2;
         {Indirection(self.element)} new_elements = {self.memory.allocate(self.element, "new_capacity")};
+        {self.element.copy(self.element.variable(f"new_elements[{pos_var}]"), element_arg)};
         for(i = 0; i < {pos_var}; ++i) {{
           {self.element.move(self.element.variable("new_elements[i]"), self.element.variable("target->elements[i]"))};
         }}
-        {self.element.copy(self.element.variable(f"new_elements[{pos_var}]"), element_arg)};
         for(i = {pos_var}; i < target->size; ++i) {{
           {self.element.move(self.element.variable("new_elements[i + 1]"), self.element.variable("target->elements[i]"))};
         }}
@@ -46,11 +67,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
         target->elements = new_elements;
         target->capacity = new_capacity;
       }} else {{
-        for(i = target->size; i > {pos_var}; --i) {{
-          {self.element.move(self.element.variable("target->elements[i]"), self.element.variable("target->elements[i - 1]"))};
-        }}
-
-        {self.element.copy(self.element.variable(f"target->elements[{pos_var}]"), element_arg)};
+        {shift_body}
       }}
       ++target->size;
       return 1;

@@ -23,11 +23,11 @@ class Sequential(Traversable):
     # The canonical iteration order makes the pairwise walk a valid equality
     with self.equal as m:
       m.code = lambda m: f"""
+        {r.definition};
+        {r2.definition};
         assert(left);
         assert(right);
         if({self.size(m.left)} != {self.size(m.right)}) return 0;
-        {r.definition};
-        {r2.definition};
         for({r} = {range.new(m.left)}, {r2} = {range.new(m.right)}; !{range.empty(r)} && !{range.empty(r2)}; {range.move_front(r)}, {range.move_front(r2)}) {{
           if(!{self.element.equal(range.front_view(r), range.front_view(r2))}) return 0;
         }}

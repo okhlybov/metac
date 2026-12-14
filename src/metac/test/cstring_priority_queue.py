@@ -26,12 +26,12 @@ x.unit(f"{type.push}(): push into empty queue", f"""
 """)
 
 x.unit(f"{type.pop}(): pop returns the lexicographically greatest strings", f"""
+  char* v;
   {type.create(t)};
   {type.push(t, s("pear"))};
   {type.push(t, s("apple"))};
   {type.push(t, s("orange"))};
   {type.push(t, s("banana"))};
-  char* v;
   v = {type.pop(t)};
   TEST_EQUAL_CHARS( v, {s("pear")} );
   {cstring.destroy("v")};
@@ -48,18 +48,18 @@ x.unit(f"{type.pop}(): pop returns the lexicographically greatest strings", f"""
 """)
 
 x.unit(f"{type.push}(): grow buffer with owning cstring elements", f"""
-  {type.create(t)};
   int i;
+  {type.create(t)};
   for(i = 0; i < 20; ++i) {{
     char buf[16];
-    snprintf(buf, sizeof(buf), "str_%02d", i);
+    sprintf(buf, "str_%02d", i);
     {type.push(t, "buf")};
   }}
   TEST_EQUAL( {type.size(t)}, 20 );
   for(i = 19; i >= 0; --i) {{
     char* v;
     char expected[16];
-    snprintf(expected, sizeof(expected), "str_%02d", i);
+    sprintf(expected, "str_%02d", i);
     v = {type.pop(t)};
     TEST_EQUAL_CHARS( v, expected );
     {cstring.destroy("v")};

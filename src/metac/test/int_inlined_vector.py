@@ -141,8 +141,9 @@ x.unit(f"{type.copy}(): copy heap spilled vector", f"""
 """)
 
 x.unit(f"{type.move}(): move heap spilled vector steals pointer", f"""
+  int *old_ptr;
   for(i = 0; i < 10; ++i) {type.push(t, "i * 10")};
-  int *old_ptr = {type.data(t)};
+  old_ptr = {type.data(t)};
   {type.destroy(other)};
   {type.move(other, t)};
   TEST_EQUAL( {type.size(other)}, 10 );
@@ -163,9 +164,10 @@ x.unit(f"{type.move}(): move inline vector", f"""
 """)
 
 x.unit(f"{type.swap}(): swap inline with heap vector", f"""
+  int *other_heap;
   {type.push(t, 42)};
   for(i = 0; i < 8; ++i) {type.push(other, "i + 1")};
-  int *other_heap = {type.data(other)};
+  other_heap = {type.data(other)};
 
   {type.swap(t, other)};
 

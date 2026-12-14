@@ -17,6 +17,8 @@ from metac.bit_array import Array as BitArray
 from metac.bit_vector import Vector as BitVector
 from metac.array import Array
 from metac.vector import Vector
+from metac.priority_queue import Queue as PriorityQueue
+from metac.flat_multiset import Set as FlatMultiset
 
 from metac.autotest import Type
 from metac.autotest.elements import KINDS
@@ -53,27 +55,33 @@ x_str.unit(f"{str_t.empty}(): freshly created string is empty", f"""
 """)
 
 x_str.unit(f"{str_t.format}(): format simple text", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   int ret = {str_t.format(st, s("Hello, %s!"), s("world"))};
   TEST_EQUAL(ret, 13);
   TEST_EQUAL_CHARS(st, "Hello, world!");
+#endif
 """)
 
 x_str.unit(f"{str_t.format}(): format numbers and multiple specifiers", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   int ret = {str_t.format(st, s("%d-%x-%c"), 42, 255, "'Z'")};
   TEST_EQUAL(ret, 7);
   TEST_EQUAL_CHARS(st, "42-ff-Z");
+#endif
 """)
 
 x_str.unit(f"{str_t.format}(): self-referencing format argument", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   {str_t.format(st, s("hello"))};
   {str_t.format(st, s("[%s]"), st)};
   TEST_EQUAL_CHARS(st, "[hello]");
   TEST_EQUAL({str_t.size(st)}, 7);
+#endif
 """)
 
 x_str.unit(f"{str_t.copy}(): replicate and destroy the copy", f"""
-  {str_t.format(st, s("payload"))};
   {st2.definition};
+  {st} = {str_t.new(s("payload"))};
   {str_t.create(st2)};
   {str_t.copy(st2, st)};
   TEST_TRUE({str_t.equal(st2, st)});
@@ -141,9 +149,11 @@ x_buf.unit(f"{buf.push_int}(): push numeric integer types", f"""
 """)
 
 x_buf.unit(f"{buf.push_format}(): push formatted string", f"""
+#if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
   int ret = {buf.push_format(bt, s("%s=%d"), s("answer"), 42)};
   TEST_TRUE(ret >= 0);
   TEST_EQUAL_CHARS({buf.view(bt)}, "answer=42");
+#endif
 """)
 
 x_buf.unit(f"{buf.copy}(): copy buffer with dirty scratch and chunks", f"""
@@ -460,6 +470,13 @@ x_copt.unit(f"{copt.set}(): engage with an owning value", f"""
   {{ char* v = {copt.value(ct)}; TEST_EQUAL_CHARS(v, "hello"); {_cstring.destroy("v")}; }}
 """)
 
+x_copt.unit(f"{copt.set}(): self-assignment with view", f"""
+  {copt.set(ct, s("hello"))};
+  {copt.set(ct, copt.value_view(ct))};
+  TEST_TRUE({copt.primed(ct)});
+  {{ char* v = {copt.value(ct)}; TEST_EQUAL_CHARS(v, "hello"); {_cstring.destroy("v")}; }}
+""")
+
 x_copt.unit(f"{copt.set}(): overwrite releases the previous value", f"""
   {copt.set(ct, s("one"))};
   {copt.set(ct, s("two"))};
@@ -479,8 +496,8 @@ x_copt.unit(f"{copt.reset}(): release the value back to NULL", f"""
 # --------------------------------------------------------------------------- #
 
 _comp_arc = Counted(_composite, name="at_composite_counted")
-var = Variant("at_content_variant", {"amount": "int", "composite": _comp_arc})
-x_var = Type(var, dependencies=[_composite])
+var = Variant("at_content_variant", {"amount": "int", "text": _cstring, "composite": _comp_arc})
+x_var = Type(var, dependencies=[_composite, _cstring])
 
 vt = var.variable("vt")
 vt2 = var.variable("vt2")
@@ -496,6 +513,7 @@ x_var.cleanup(f"""
 x_var.unit(f"{var.create}(): create in the empty state", f"""
   TEST_TRUE({var.is_empty(vt)});
   TEST_FALSE({var.is_amount(vt)});
+  TEST_FALSE({var.is_text(vt)});
   TEST_FALSE({var.is_composite(vt)});
 """)
 
@@ -544,6 +562,14 @@ x_var.unit(f"{var.set_composite}(): self-assignment through the own view is a no
   TEST_TRUE({var.is_composite(vt)});
   TEST_EQUAL(*{var.get_composite_view(vt)}->value, 7);
   {_comp_arc.destroy(pv)};
+""")
+
+_var_text_self_view = var.get_text_view(vt)
+x_var.unit(f"{var.set_text}(): self-assignment through the own view is a no-op", f"""
+  {var.set_text(vt, s("keep me"))};
+  {var.set_text(vt, _var_text_self_view)};
+  TEST_TRUE({var.is_text(vt)});
+  TEST_EQUAL_CHARS({var.get_text_view(vt)}, "keep me");
 """)
 
 x_var.unit(f"{var.emplace_amount}(): construct the alternative in place", f"""
@@ -824,9 +850,9 @@ x_bvec.unit(f"{bvec.find_first}(): none, found and advanced", f"""
 """)
 
 x_bvec.unit(f"{bvec.copy}(): replicate the value", f"""
+  {bvt2.definition};
   {bvec.resize(bvt, 8)};
   {bvec.set(bvt, 1, 1)};
-  {bvt2.definition};
   {bvec.create(bvt2)};
   {bvec.copy(bvt2, bvt)};
   TEST_TRUE({bvec.equal(bvt, bvt2)});
@@ -835,8 +861,8 @@ x_bvec.unit(f"{bvec.copy}(): replicate the value", f"""
 """)
 
 x_bvec.unit(f"{bvec.move}(): transfer leaving the source empty", f"""
-  {bvec.push(bvt, 1)};
   {bvt2.definition};
+  {bvec.push(bvt, 1)};
   {bvec.create(bvt2)};
   {bvec.move(bvt2, bvt)};
   TEST_TRUE({bvec.empty(bvt)});
@@ -883,6 +909,12 @@ x_sarr.unit(f"{sarr.emplace}(): emplace destroys the previous element in place",
   TEST_EQUAL_CHARS({sarr.view(sat, 1)}, "");
 """)
 
+x_sarr.unit(f"{sarr.set}(): self-assignment with view", f"""
+  {sarr.set(sat, 1, s("hello"))};
+  {sarr.set(sat, 1, sarr.view(sat, 1))};
+  TEST_EQUAL_CHARS({sarr.view(sat, 1)}, "hello");
+""")
+
 
 cvec = Vector("at_composite_vector", _composite)
 x_cvec = Type(cvec, dependencies=[_composite])
@@ -902,4 +934,104 @@ x_cvec.unit(f"{cvec.emplace_back}(): forward construction and destroy the return
   TEST_EQUAL({cvec.size(cvt)}, 2);
   {{ {_composite} g = {cvec.get(cvt, 0)}; TEST_EQUAL(*g.value, 42); {_composite.destroy("&g")}; }}
   {{ {_composite} g = {cvec.get(cvt, 1)}; TEST_EQUAL(*g.value, 99); {_composite.destroy("&g")}; }}
+""")
+
+x_cvec.unit(f"{cvec.push}(): push view of own element across reallocation", f"""
+  {{
+    size_t i;
+    for(i = 0; i < 8; ++i) {{ {cvec.emplace_back(cvt, "(int)(10 + i)")}; }}
+    TEST_EQUAL({cvec.size(cvt)}, 8);
+    {cvec.push(cvt, cvec.view(cvt, 0))};
+    TEST_EQUAL({cvec.size(cvt)}, 9);
+    TEST_EQUAL(*{cvec.view(cvt, 0)}->value, 10);
+    TEST_EQUAL(*{cvec.view(cvt, 8)}->value, 10);
+  }}
+""")
+
+
+cvec_sbo = Vector("at_composite_sbo_vector", _composite, inline_capacity=4)
+x_cvec_sbo = Type(cvec_sbo, dependencies=[_composite])
+
+cvst = cvec_sbo.variable("cvst")
+x_cvec_sbo.setup(f"""
+  {cvst.definition};
+  {cvec_sbo.create(cvst)};
+""")
+x_cvec_sbo.cleanup(f"""
+  {cvec_sbo.destroy(cvst)};
+""")
+
+x_cvec_sbo.unit(f"{cvec_sbo.push}(): push view of own element across inline-to-heap transition", f"""
+  {{
+    size_t i;
+    for(i = 0; i < 4; ++i) {{ {cvec_sbo.emplace_back(cvst, "(int)(20 + i)")}; }}
+    {cvec_sbo.push(cvst, cvec_sbo.view(cvst, 1))};
+    TEST_EQUAL({cvec_sbo.size(cvst)}, 5);
+    TEST_EQUAL(*{cvec_sbo.view(cvst, 1)}->value, 21);
+    TEST_EQUAL(*{cvec_sbo.view(cvst, 4)}->value, 21);
+  }}
+""")
+
+
+cpq = PriorityQueue("at_composite_pqueue", _composite)
+x_cpq = Type(cpq, dependencies=[_composite])
+
+cpqt = cpq.variable("cpqt")
+x_cpq.setup(f"""
+  {cpqt.definition};
+  {cpq.create(cpqt)};
+""")
+x_cpq.cleanup(f"""
+  {cpq.destroy(cpqt)};
+""")
+
+x_cpq.unit(f"{cpq.push}(): push top_view across heap reallocation", f"""
+  {{
+    size_t i;
+    for(i = 0; i < 8; ++i) {{ {cpq.emplace(cpqt, "(int)(100 + i)")}; }}
+    TEST_EQUAL({cpq.size(cpqt)}, 8);
+    {cpq.push(cpqt, cpq.top_view(cpqt))};
+    TEST_EQUAL({cpq.size(cpqt)}, 9);
+    TEST_EQUAL(*{cpq.top_view(cpqt)}->value, 107);
+    {{ {_composite} popped = {cpq.pop(cpqt)}; TEST_EQUAL(*popped.value, 107); {_composite.destroy("&popped")}; }}
+    TEST_EQUAL(*{cpq.top_view(cpqt)}->value, 107);
+  }}
+""")
+
+
+cfms = FlatMultiset("at_composite_flat_multiset", _composite)
+x_cfms = Type(cfms, dependencies=[_composite])
+
+cfmst = cfms.variable("cfmst")
+x_cfms.setup(f"""
+  {cfmst.definition};
+  {cfms.create(cfmst)};
+""")
+x_cfms.cleanup(f"""
+  {cfms.destroy(cfmst)};
+""")
+
+x_cfms.unit(f"{cfms.put}(): insert own front_view before and across reallocation", f"""
+  {{
+    size_t i;
+    for(i = 0; i < 7; ++i) {{ {cfms.emplace(cfmst, "(int)(30 + i * 10)")}; }}
+    {{
+      {cfms.range} r = {cfms.range.new(cfmst)};
+      {cfms.put(cfmst, cfms.range.front_view("&r"))};
+    }}
+    TEST_EQUAL({cfms.size(cfmst)}, 8);
+    {{
+      {cfms.range} r = {cfms.range.new(cfmst)};
+      {cfms.put(cfmst, cfms.range.front_view("&r"))};
+    }}
+    TEST_EQUAL({cfms.size(cfmst)}, 9);
+    {{
+      {cfms.range} r = {cfms.range.new(cfmst)};
+      TEST_EQUAL(*{cfms.range.front_view("&r")}->value, 30);
+      {cfms.range.move_front("&r")};
+      TEST_EQUAL(*{cfms.range.front_view("&r")}->value, 30);
+      {cfms.range.move_front("&r")};
+      TEST_EQUAL(*{cfms.range.front_view("&r")}->value, 30);
+    }}
+  }}
 """)

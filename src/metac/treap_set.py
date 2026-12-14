@@ -453,6 +453,8 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       m.code = lambda m: f"""
         {self.node}* low;
         {self.node}* high;
+        {self.node}* left_result;
+        {self.node}* right_result;
         int taken;
         if(!{m.a}) {{
           {self.destroy_root(m.b)};
@@ -474,8 +476,8 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         if({m.a}->left) {m.a}->left->parent = {m.a};
         if({m.a}->right) {m.a}->right->parent = {m.a};
         if(taken) return {m.a};
-        {self.node}* left_result = {m.a}->left;
-        {self.node}* right_result = {m.a}->right;
+        left_result = {m.a}->left;
+        right_result = {m.a}->right;
         {str(self.element.destroy(self.element.variable(f"{m.a}->element"))) + ";" if self.element.destructible else str()}
         {self.memory.free(m.a)};
         return {self.merge_nodes("left_result", "right_result")};

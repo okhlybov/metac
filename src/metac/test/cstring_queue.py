@@ -31,11 +31,11 @@ x.unit(f"{type.contains}(): !contained in empty queue", f"""
 """)
 
 x.unit(f"{type.enqueue}(): enqueue to empty queue", f"""
+  char* v;
   TEST_TRUE( {type.empty(t)} );
   {type.enqueue(t, s("hello"))};
   TEST_FALSE( {type.empty(t)} );
   TEST_EQUAL( {type.size(t)}, 1 );
-  char* v;
   v = {type.front(t)};
   TEST_EQUAL_CHARS( v, {s("hello")} );
   {cstring.destroy("v")};
@@ -63,9 +63,9 @@ x.cleanup(f"""
 """)
 
 x.unit(f"{type.empty}(): test !empty queue", f"""
+  char* v;
   TEST_FALSE( {type.empty(t)} );
   TEST_EQUAL( {type.size(t)}, 1 );
-  char* v;
   v = {type.front(t)};
   TEST_EQUAL_CHARS( v, {s("hello")} );
   {cstring.destroy("v")};
@@ -87,10 +87,10 @@ x.unit(f"{type.hash}(): hash !empty queue", f"""
 """)
 
 x.unit(f"{type.enqueue}(): enqueue to !empty queue", f"""
+  char* v;
   {type.enqueue(t, s("world"))};
   TEST_FALSE( {type.empty(t)} );
   TEST_EQUAL( {type.size(t)}, 2 );
-  char* v;
   v = {type.front(t)};
   TEST_EQUAL_CHARS( v, {s("hello")} );
   {cstring.destroy("v")};
@@ -155,6 +155,7 @@ x.unit(f"{type.equal}(): compare equal empty queues", f"""
 """)
 
 x.unit(f"{type.copy}(): copy !empty queue", f"""
+  char* v;
   {type.enqueue(t1, s("one"))};
   {type.enqueue(t1, s("two"))};
   {type.enqueue(t1, s("three"))};
@@ -162,7 +163,6 @@ x.unit(f"{type.copy}(): copy !empty queue", f"""
   TEST_TRUE( {type.equal(t1, t2)} );
   TEST_EQUAL( {type.hash(t1)}, {type.hash(t2)} );
   TEST_EQUAL( {type.size(t2)}, 3 );
-  char* v;
   v = {type.front(t2)};
   TEST_EQUAL_CHARS( v, {s("one")} );
   {cstring.destroy("v")};

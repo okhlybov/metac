@@ -91,8 +91,9 @@ x.unit(f"{range}(): call every functional while traversing", f"""
   {type.put(t, "functional_double")};
   {type.put(t, "functional_negate")};
   for({r} = {range.new(t)}; !{range.empty(r)}; {range.move_front(r)}) {{
+    int result;
     {f} = *{range.front_view(r)};
-    int result = {f(5)};
+    result = {f(5)};
     if(result == 10) seen |= 1;
     else if(result == -5) seen |= 2;
   }}

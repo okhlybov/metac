@@ -466,6 +466,7 @@ class Counter(_StructRenderer, Multiset):
 
     with self.create_union as m:
       m.code = lambda m: f"""
+        {dr.definition};
         assert(target);
         assert({m.left});
         assert({m.right});
@@ -474,7 +475,6 @@ class Counter(_StructRenderer, Multiset):
           {self.copy(m.target, m.left)};
           return;
         }}
-        {dr.definition};
         if({m.left}->total_size >= {m.right}->total_size) {{
           {self.copy(m.target, m.left)};
           for({dr} = {self.distinct_range.new(m.right)}; !{self.distinct_range.empty(dr)}; {self.distinct_range.move_front(dr)}) {{
@@ -498,6 +498,7 @@ class Counter(_StructRenderer, Multiset):
 
     with self.create_intersection as m:
       m.code = lambda m: f"""
+        {dr.definition};
         assert(target);
         assert({m.left});
         assert({m.right});
@@ -506,7 +507,6 @@ class Counter(_StructRenderer, Multiset):
           {self.copy(m.target, m.left)};
           return;
         }}
-        {dr.definition};
         {self.create(m.target)};
         if({self.distinct_size(m.left)} <= {self.distinct_size(m.right)}) {{
           for({dr} = {self.distinct_range.new(m.left)}; !{self.distinct_range.empty(dr)}; {self.distinct_range.move_front(dr)}) {{
@@ -529,6 +529,7 @@ class Counter(_StructRenderer, Multiset):
 
     with self.create_difference as m:
       m.code = lambda m: f"""
+        {dr.definition};
         assert(target);
         assert({m.left});
         assert({m.right});
@@ -541,7 +542,6 @@ class Counter(_StructRenderer, Multiset):
           {self.copy(m.target, m.left)};
           return;
         }}
-        {dr.definition};
         {self.create(m.target)};
         for({dr} = {self.distinct_range.new(m.left)}; !{self.distinct_range.empty(dr)}; {self.distinct_range.move_front(dr)}) {{
           size_t l_cnt = {self.distinct_range.count(dr)};
@@ -554,6 +554,7 @@ class Counter(_StructRenderer, Multiset):
 
     with self.create_symmetric_difference as m:
       m.code = lambda m: f"""
+        {dr.definition};
         assert(target);
         assert({m.left});
         assert({m.right});
@@ -562,7 +563,6 @@ class Counter(_StructRenderer, Multiset):
           {self.create(m.target)};
           return;
         }}
-        {dr.definition};
         {self.create(m.target)};
         for({dr} = {self.distinct_range.new(m.left)}; !{self.distinct_range.empty(dr)}; {self.distinct_range.move_front(dr)}) {{
           size_t l_cnt = {self.distinct_range.count(dr)};

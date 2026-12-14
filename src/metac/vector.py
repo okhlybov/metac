@@ -5,7 +5,7 @@ from metac.sequential import Sequential
 from metac.insertable import Insertable
 from metac.range import DirectAccess
 from metac.container import _Range
-from metac.core import out, inout, Macro, Callable, Indirection, _StructRenderer
+from metac.core import out, inout, Macro, Callable, Indirection, _StructRenderer, can_alias, alias_check
 
 
 #
@@ -203,12 +203,22 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
     destroy_i = self.element.destroy(target_i) if self.element.destructible else str()
     
     with self.set as m:
-      m.inline_code = lambda m: f"""
-        assert(target);
-        assert({self.indexed(m.target, m.index)});
-        {destroy_i};
-        {self.element.copy(target_i, m.element)};
-      """
+      def _set_code(m):
+        destroy_slot = f"{destroy_i};" if destroy_i else ""
+        body = f"""
+          {destroy_slot}
+          {self.element.copy(target_i, m.element)};
+        """
+        if can_alias(self.element):
+          body = f"""
+            if({alias_check(self.element, target_i, m.element)}) {{{body}}}
+          """
+        return f"""
+          assert(target);
+          assert({self.indexed(m.target, m.index)});
+          {body}
+        """
+      m.inline_code = _set_code
 
     # Resize follows the std::vector::resize semantics: growing default-initializes the
     # new tail elements while shrinking destroys the removed tail. Growing reallocates
@@ -296,13 +306,15 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
             {Indirection(self.element)} elements;
             new_capacity = target->capacity == 0 ? 8 : target->capacity * 2;
             elements = {self.memory.allocate(self.element, "new_capacity")};
+            {self.element.copy(self.element.variable("elements[target->size]"), m.element)};
             for(index = 0; index < target->size; ++index) {{
               {migrate}
             }}
             {self._free_heap("target")}
             {self._set_heap("target", "elements", "new_capacity")}
+          }} else {{
+            {self.element.copy(self.element.variable(f"{data}[target->size]"), m.element)};
           }}
-          {self.element.copy(self.element.variable(f"{data}[target->size]"), m.element)};
           ++target->size;
         """
       m.code = _push
@@ -464,13 +476,14 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         """
     
     with self.destroy as m:
+      destroy_decl = f"{self.index} index;" if self.element.destructible else ""
       destroy_loop = f"""
-        {self.index} index;
         if(target->size > 0) {{
           for(index = 0; index < target->size; ++index) {self.element.destroy(target_i)};
         }}
       """ if self.element.destructible else ""
       m.code = f"""
+        {destroy_decl}
         assert(target);
         {destroy_loop}
         {self._free_heap("target")}
