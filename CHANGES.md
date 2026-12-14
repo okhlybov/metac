@@ -1,5 +1,6 @@
 #
 
+- Fast shutdown bypassing CPython's memory reclamation
 - C++ -style types parametrization.
 - SCons stage directory.
 - CI fixes.

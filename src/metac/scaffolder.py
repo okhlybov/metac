@@ -192,6 +192,10 @@ def cli(generate, description=None, backend="cmake", project=True, args=None, ex
   if backend:
     kwargs["backend"] = parsed.backend
 
+  if exit:
+    import metac.backend
+    metac.backend.fast_exit()
+
   code = generate(**kwargs)
   code = 0 if code is None else code
   if exit:

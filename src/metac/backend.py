@@ -1,5 +1,44 @@
+import atexit
 import os
 import sys
+
+
+_fast_exit_installed = False
+
+
+def fast_exit():
+  """Skip CPython interpreter teardown on CLI exit to avoid walking large entity graphs."""
+  if os.environ.get("METAC_FAST_EXIT") == "0":
+    return
+  global _fast_exit_installed
+  if _fast_exit_installed:
+    return
+  _fast_exit_installed = True
+
+  exit_code = None
+  orig_exit = sys.exit
+  orig_excepthook = sys.excepthook
+
+  def tracked_exit(code=0):
+    nonlocal exit_code
+    exit_code = code if isinstance(code, int) else (0 if code is None else 1)
+    orig_exit(code)
+
+  def tracked_excepthook(exc_type, exc_value, traceback):
+    nonlocal exit_code
+    exit_code = 1
+    orig_excepthook(exc_type, exc_value, traceback)
+
+  sys.exit = tracked_exit
+  sys.excepthook = tracked_excepthook
+
+  @atexit.register
+  def _fast_exit():
+    try:
+      sys.stdout.flush()
+      sys.stderr.flush()
+    finally:
+      os._exit(0 if exit_code is None else exit_code)
 
 
 # The build backend registry: the backend name is mapped to the module and
@@ -50,7 +89,25 @@ def _context_class(backend):
   return getattr(__import__(module_name, fromlist=[class_name]), class_name)
 
 
+def _should_fast_exit():
+  if os.environ.get("METAC_FAST_EXIT") == "0":
+    return False
+  if sys.flags.interactive or hasattr(sys, "ps1"):
+    return False
+  if sys.gettrace() is not None or sys.getprofile() is not None:
+    return False
+  if any(mod in sys.modules for mod in ("pytest", "_pytest", "unittest", "coverage", "cProfile", "profile", "pdb", "debugpy")):
+    return False
+  try:
+    caller = sys._getframe(2)
+  except (AttributeError, ValueError):
+    return False
+  return caller.f_globals.get("__name__") == "__main__"
+
+
 def builder(*, argv=None, default="cmake"):
+  if os.environ.get("METAC_FAST_EXIT") == "1" or _should_fast_exit():
+    fast_exit()
   # The build backend resolution order: the command line first, then the
   # METAC_BACKEND environment variable, then the fallback - the backend the
   # project was originally scaffolded with, baked into the module script.

@@ -1,6 +1,6 @@
 from importlib.metadata import version, PackageNotFoundError
 
-from metac.backend import builder
+from metac.backend import builder, fast_exit
 
 try:
   __version__ = version(__name__)
