@@ -89,7 +89,7 @@ class Header(_EntityContainer, _SmartRenderer):
 
   @property
   def tag(self):
-    clean = re.sub(r'[^A-Za-z0-9_]', '_', self.module.name)
+    clean = re.sub(r"[^A-Za-z0-9_]", "_", self.module.name)
     return f"{clean}_auto_h".upper()
 
   @property

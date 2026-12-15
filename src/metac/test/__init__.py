@@ -57,7 +57,7 @@ class Unit(metac.module.Code):
       stream.append(f"}}\n")
 
   def render_code(self, stream):
-    desc = self.name.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
+    desc = self.name.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
     stream.append(f"""
       test_start();
       {self.code}
@@ -88,7 +88,7 @@ class Type(Unit):
     self._cleanup = code
 
   def unit(self, tag, code):
-    desc = f"{self.type}: {tag}".replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
+    desc = f"{self.type}: {tag}".replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
     self.codes.append(f"""
       test_start();
       {{

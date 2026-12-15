@@ -1215,7 +1215,7 @@ def string(value):
 class StringLiteral(Literal):
 
   def __init__(self, value, *args, **kwargs):
-    super().__init__(Indirection("char", constant=True), f"\"{value}\"")
+    super().__init__(Indirection("char", constant=True), f'"{value}"')
 
 
 #

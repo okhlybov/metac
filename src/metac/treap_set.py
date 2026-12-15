@@ -426,7 +426,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
 
     algebra_constraint = lambda: self.algebraic_operations and self.element.copyable and self.element.comparable
 
-    with self.method(self._node_p, ('union', 'nodes'), {"a": Callable.Parameter(self._node_p), "b": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", constraint=algebra_constraint, brief="Union of two node trees (internal)") as m:
+    with self.method(self._node_p, ("union", "nodes"), {"a": Callable.Parameter(self._node_p), "b": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", constraint=algebra_constraint, brief="Union of two node trees (internal)") as m:
       m.code = lambda m: f"""
         {self.node}* low;
         {self.node}* high;
@@ -449,7 +449,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         return {m.a};
       """
 
-    with self.method(self._node_p, ('intersection', 'nodes'), {"a": Callable.Parameter(self._node_p), "b": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", constraint=algebra_constraint, brief="Intersect two node trees (internal)") as m:
+    with self.method(self._node_p, ("intersection", "nodes"), {"a": Callable.Parameter(self._node_p), "b": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", constraint=algebra_constraint, brief="Intersect two node trees (internal)") as m:
       m.code = lambda m: f"""
         {self.node}* low;
         {self.node}* high;
@@ -483,7 +483,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         return {self.merge_nodes("left_result", "right_result")};
       """
 
-    with self.method(self._node_p, ('difference', 'nodes'), {"a": Callable.Parameter(self._node_p), "b": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", constraint=algebra_constraint, brief="Difference of two node trees (internal)") as m:
+    with self.method(self._node_p, ("difference", "nodes"), {"a": Callable.Parameter(self._node_p), "b": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", constraint=algebra_constraint, brief="Difference of two node trees (internal)") as m:
       m.code = lambda m: f"""
         {self.node}* low;
         {self.node}* high;
@@ -510,7 +510,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         return {m.a};
       """
 
-    with self.method(self._node_p, ('symmetric_difference', 'nodes'), {"a": Callable.Parameter(self._node_p), "b": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", constraint=algebra_constraint, brief="Symmetric difference of two node trees (internal)") as m:
+    with self.method(self._node_p, ("symmetric_difference", "nodes"), {"a": Callable.Parameter(self._node_p), "b": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", constraint=algebra_constraint, brief="Symmetric difference of two node trees (internal)") as m:
       m.code = lambda m: f"""
         {self.node}* low;
         {self.node}* high;
