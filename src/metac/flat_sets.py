@@ -27,12 +27,20 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
   def copyable(self):
     return self.element.copyable and self.element.comparable
 
+  def _migrate_element(self, destination, source):
+    dst_v = self.element.variable(destination)
+    src_v = self.element.variable(source) if isinstance(source, str) else source
+    if self.element.moveable:
+      return f"{self.element.move(dst_v, src_v)};"
+    destroy_source = f"{self.element.destroy(src_v)};" if self.element.destructible else ""
+    return f"{self.element.copy(dst_v, src_v)}; {destroy_source}"
+
   def _insert_at_code(self, pos_code, pos_var, element_arg):
     t = _type(self.element)
     pointer_element = isinstance(t, Composite) and not isinstance(t, (Primitive, Indirection))
     shift_body = f"""
       for(i = target->size; i > {pos_var}; --i) {{
-        {self.element.move(self.element.variable("target->elements[i]"), self.element.variable("target->elements[i - 1]"))};
+        {self._migrate_element("target->elements[i]", "target->elements[i - 1]")}
       }}
       {self.element.copy(self.element.variable(f"target->elements[{pos_var}]"), element_arg)};
     """
@@ -42,9 +50,9 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
           {self.element} _metac_tmp;
           {self.element.copy(self.element.variable("_metac_tmp"), element_arg)};
           for(i = target->size; i > {pos_var}; --i) {{
-            {self.element.move(self.element.variable("target->elements[i]"), self.element.variable("target->elements[i - 1]"))};
+            {self._migrate_element("target->elements[i]", "target->elements[i - 1]")}
           }}
-          {self.element.move(self.element.variable(f"target->elements[{pos_var}]"), self.element.variable("_metac_tmp"))};
+          {self._migrate_element(f"target->elements[{pos_var}]", "_metac_tmp")}
         }} else {{
           {shift_body}
         }}
@@ -56,10 +64,10 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
         {Indirection(self.element)} new_elements = {self.memory.allocate(self.element, "new_capacity")};
         {self.element.copy(self.element.variable(f"new_elements[{pos_var}]"), element_arg)};
         for(i = 0; i < {pos_var}; ++i) {{
-          {self.element.move(self.element.variable("new_elements[i]"), self.element.variable("target->elements[i]"))};
+          {self._migrate_element("new_elements[i]", "target->elements[i]")}
         }}
         for(i = {pos_var}; i < target->size; ++i) {{
-          {self.element.move(self.element.variable("new_elements[i + 1]"), self.element.variable("target->elements[i]"))};
+          {self._migrate_element("new_elements[i + 1]", "target->elements[i]")}
         }}
         if(target->elements) {{
           {self.memory.free("target->elements")};
@@ -80,11 +88,11 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
         size_t new_capacity = target->capacity == 0 ? 8 : target->capacity * 2;
         {Indirection(self.element)} new_elements = {self.memory.allocate(self.element, "new_capacity")};
         for(i = 0; i < {pos_var}; ++i) {{
-          {self.element.move(self.element.variable("new_elements[i]"), self.element.variable("target->elements[i]"))};
+          {self._migrate_element("new_elements[i]", "target->elements[i]")}
         }}
-        {self.element.move(self.element.variable(f"new_elements[{pos_var}]"), element_arg)};
+        {self._migrate_element(f"new_elements[{pos_var}]", element_arg)}
         for(i = {pos_var}; i < target->size; ++i) {{
-          {self.element.move(self.element.variable("new_elements[i + 1]"), self.element.variable("target->elements[i]"))};
+          {self._migrate_element("new_elements[i + 1]", "target->elements[i]")}
         }}
         if(target->elements) {{
           {self.memory.free("target->elements")};
@@ -93,10 +101,10 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
         target->capacity = new_capacity;
       }} else {{
         for(i = target->size; i > {pos_var}; --i) {{
-          {self.element.move(self.element.variable("target->elements[i]"), self.element.variable("target->elements[i - 1]"))};
+          {self._migrate_element("target->elements[i]", "target->elements[i - 1]")}
         }}
 
-        {self.element.move(self.element.variable(f"target->elements[{pos_var}]"), element_arg)};
+        {self._migrate_element(f"target->elements[{pos_var}]", element_arg)}
       }}
       ++target->size;
       return 1;
@@ -154,21 +162,21 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
         return target->elements;
       """
 
-    with self.method(None, "reserve", {"target": inout(self), "capacity": std.size_t}, constraint=lambda: self.element.moveable, brief="Reserve storage capacity",
+    with self.method(None, "reserve", {"target": inout(self), "capacity": std.size_t}, constraint=lambda: self.element.moveable or self.element.copyable, brief="Reserve storage capacity",
       description="""
         Ensures the container has allocated storage for at least the given number of elements.
 
         @param[in,out] target the container to expand
         @param[in] capacity the minimum capacity to reserve
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if({m.capacity} > target->capacity) {{
           {Indirection(self.element)} new_elements;
           size_t i;
           new_elements = {self.memory.allocate(self.element, m.capacity)};
           for(i = 0; i < target->size; ++i) {{
-            {self.element.move(self.element.variable("new_elements[i]"), self.element.variable("target->elements[i]"))};
+            {self._migrate_element("new_elements[i]", "target->elements[i]")}
           }}
           if(target->elements) {{
             {self.memory.free("target->elements")};
@@ -178,13 +186,13 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
         }}
       """
 
-    with self.method(None, "compact", {"target": inout(self)}, constraint=lambda: self.element.moveable, brief="Compact buffer capacity to fit element count",
+    with self.method(None, "compact", {"target": inout(self)}, constraint=lambda: self.element.moveable or self.element.copyable, brief="Compact buffer capacity to fit element count",
       description="""
         Reduces the allocated capacity down to the current size.
 
         @param[in,out] target the container to compact
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(target->size == 0) {{
           if(target->elements) {{
@@ -197,7 +205,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
           size_t i;
           new_elements = {self.memory.allocate(self.element, "target->size")};
           for(i = 0; i < target->size; ++i) {{
-            {self.element.move(self.element.variable("new_elements[i]"), self.element.variable("target->elements[i]"))};
+            {self._migrate_element("new_elements[i]", "target->elements[i]")}
           }}
           {self.memory.free("target->elements")};
           target->elements = new_elements;
@@ -212,7 +220,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
           {self.element.destroy(self.element.variable("target->elements[i]"))};
         }}
       """ if self.element.destructible else ""
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(target->elements) {{
           {destroy_loop}
@@ -222,7 +230,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
 
     with self.find_view as m:
       m.references.add(self.lower_bound)
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t low;
         assert(target);
         low = {self.lower_bound(m.target, m.element)};
@@ -234,14 +242,15 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
 
     with self.remove as m:
       m.references.add(self.lower_bound)
-      m.code = f"""
+      m.constraint = lambda: self.element.comparable and (self.element.moveable or self.element.copyable)
+      m.code = lambda m: f"""
         size_t low, i;
         assert(target);
         low = {self.lower_bound(m.target, m.element)};
         if(low < target->size && !{self.element.compare(self._element(m.target, "low"), m.element)}) {{
           {destroy_low}
           for(i = low; i + 1 < target->size; ++i) {{
-            {self.element.move(self.element.variable("target->elements[i]"), self.element.variable("target->elements[i + 1]"))};
+            {self._migrate_element("target->elements[i]", "target->elements[i + 1]")}
           }}
           --target->size;
           return 1;
@@ -257,7 +266,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
         @param[in] element the element to count
         @return number of equal elements
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.upper_bound(m.target, m.element)} - {self.lower_bound(m.target, m.element)};
       """
@@ -272,7 +281,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
         @return the range spanning all matching elements
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         assert(target);
         result.iterable = target;
@@ -282,10 +291,11 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t i;
         assert(target);
         assert(source);
+        if(target == source) return;
         if(source->size > 0) {{
           target->elements = {self.memory.allocate(self.element, "source->size")};
           target->size = source->size;
@@ -304,6 +314,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
       m.code = """
         assert(target);
         assert(source);
+        if(target == source) return;
         target->elements = source->elements;
         target->size = source->size;
         target->capacity = source->capacity;
@@ -313,7 +324,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
       """
 
     with self.equal as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t i;
         assert(left);
         assert(right);
@@ -326,7 +337,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
       """
 
     with self.compare as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t i, min_size;
         int cmp;
         assert(left);
@@ -340,7 +351,7 @@ class Set(_StructRenderer, Bisectable, Ordered, Container):
       """
 
     with self.hash as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t result;
         size_t i;
         {state.definition};
@@ -389,7 +400,7 @@ class Range(_Range, DirectAccess):
         @return the range covering the whole container
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -406,7 +417,7 @@ class Range(_Range, DirectAccess):
 
     with self.front as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -415,14 +426,14 @@ class Range(_Range, DirectAccess):
       """
 
     with self.front_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self.element.variable("target->iterable->elements[target->front]").bind(m.result)};
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         ++target->front;
@@ -430,7 +441,7 @@ class Range(_Range, DirectAccess):
 
     with self.back as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -439,14 +450,14 @@ class Range(_Range, DirectAccess):
       """
 
     with self.back_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self.element.variable("target->iterable->elements[target->back - 1]").bind(m.result)};
       """
 
     with self.move_back as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->back;
@@ -454,7 +465,7 @@ class Range(_Range, DirectAccess):
 
     with self.get as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(target->front + {m.index} < target->back);
@@ -463,7 +474,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(target->front + {m.index} < target->back);
         return {self.element.variable(f"target->iterable->elements[target->front + {m.index}]").bind(m.result)};

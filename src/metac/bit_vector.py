@@ -68,7 +68,7 @@ class Vector(_StructRenderer, Composite):
     # --- value protocol ---
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->words = NULL;
         target->size = 0;
@@ -76,7 +76,7 @@ class Vector(_StructRenderer, Composite):
       """
 
     with self.destroy as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         if(target->words) {{
           {self.memory.free("target->words")};
@@ -84,10 +84,11 @@ class Vector(_StructRenderer, Composite):
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_count;
         assert(target);
         assert(source);
+        if(target == source) return;
         target->size = source->size;
         word_count = (source->size + sizeof(size_t) * 8 - 1) / (sizeof(size_t) * 8);
         target->capacity = word_count > 0 ? word_count : (source->capacity > 0 ? 1 : 0);
@@ -106,9 +107,10 @@ class Vector(_StructRenderer, Composite):
       """
 
     with self.move as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         target->words = source->words;
         target->size = source->size;
         target->capacity = source->capacity;
@@ -118,7 +120,7 @@ class Vector(_StructRenderer, Composite):
       """
 
     with self.swap as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         size_t* temp_words;
         size_t temp_val;
         assert(left);
@@ -129,7 +131,7 @@ class Vector(_StructRenderer, Composite):
       """
 
     with self.equal as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t full_words, remainder, word_bits;
         assert(left);
         assert(right);
@@ -181,7 +183,7 @@ class Vector(_StructRenderer, Composite):
         @param[out] target the bit vector to construct
         @param[in] size the initial number of bits
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_count;
         assert(target);
         target->size = size;
@@ -202,7 +204,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] target the bit vector
         @return the number of bits
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
@@ -215,7 +217,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] target the bit vector
         @return the capacity in bits
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->capacity * sizeof(size_t) * 8;
       """
@@ -228,7 +230,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] target the bit vector
         @return non-zero if empty, zero otherwise
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
@@ -241,7 +243,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector
         @param[in] capacity the minimum bit capacity to reserve
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t needed_words;
         assert(target);
         needed_words = (capacity + sizeof(size_t) * 8 - 1) / (sizeof(size_t) * 8);
@@ -265,7 +267,7 @@ class Vector(_StructRenderer, Composite):
 
         @param[in,out] target the bit vector
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t needed_words;
         assert(target);
         needed_words = (target->size + sizeof(size_t) * 8 - 1) / (sizeof(size_t) * 8);
@@ -292,7 +294,7 @@ class Vector(_StructRenderer, Composite):
 
         @param[in,out] target the bit vector
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(target->size > 0 && target->words) {{
           size_t active_words = (target->size + sizeof(size_t) * 8 - 1) / (sizeof(size_t) * 8);
@@ -309,7 +311,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector
         @param[in] new_size the new number of bits
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t needed_words;
         assert(target);
@@ -347,7 +349,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector
         @param[in] bit the bit value to append (0 or non-zero)
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t needed_words;
         assert(target);
@@ -373,7 +375,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector
         @return the removed bit value (0 or 1)
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         int bit;
         assert(target);
@@ -393,7 +395,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] index the bit index (must be < size)
         @return 1 if set, 0 otherwise
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(index < target->size);
         return (int)((target->words[index / (sizeof(size_t) * 8)] >> (index % (sizeof(size_t) * 8))) & 1);
@@ -409,7 +411,7 @@ class Vector(_StructRenderer, Composite):
         @return 1 if set, 0 otherwise
       """) as m:
       get_call = self.get(m.target, m.index)
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         return {get_call};
       """
 
@@ -422,7 +424,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] index the bit index (must be < size)
         @param[in] bit the bit value (0 or non-zero)
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         assert(target);
         assert(index < target->size);
@@ -441,7 +443,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector
         @param[in] index the bit index (must be < size)
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(index < target->size);
         target->words[index / (sizeof(size_t) * 8)] &= ~(((size_t)1) << (index % (sizeof(size_t) * 8)));
@@ -455,7 +457,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector
         @param[in] index the bit index (must be < size)
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(index < target->size);
         target->words[index / (sizeof(size_t) * 8)] ^= (((size_t)1) << (index % (sizeof(size_t) * 8)));
@@ -468,7 +470,7 @@ class Vector(_StructRenderer, Composite):
 
         @param[in,out] target the bit vector
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t full_words, rem;
         assert(target);
@@ -490,7 +492,7 @@ class Vector(_StructRenderer, Composite):
 
         @param[in,out] target the bit vector
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t active_words;
         assert(target);
         if(target->size == 0) return;
@@ -505,7 +507,7 @@ class Vector(_StructRenderer, Composite):
 
         @param[in,out] target the bit vector
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t full_words, rem, index;
         assert(target);
@@ -531,7 +533,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] target the bit vector
         @return the number of set bits
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t full_words, rem, index, total = 0;
         size_t w;
@@ -558,7 +560,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] target the bit vector
         @return non-zero if any bit is set, zero otherwise
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t full_words, rem, index;
         assert(target);
@@ -582,7 +584,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] target the bit vector
         @return non-zero if all bits are set, zero otherwise
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t full_words, rem, index;
         assert(target);
@@ -608,7 +610,7 @@ class Vector(_StructRenderer, Composite):
         @return non-zero if all bits are zero, zero otherwise
       """) as m:
       any_call = self.any(m.target)
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return !{any_call};
       """
@@ -621,7 +623,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] target the bit vector
         @return index of the first set bit, or size if none
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t full_words, rem, index, bit;
         size_t w;
@@ -661,7 +663,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector to update
         @param[in] source the bit vector to merge in
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t common_words, index;
         assert(target);
@@ -689,7 +691,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector to update
         @param[in] source the bit vector to intersect with
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t common_words, target_words, index;
         assert(target);
@@ -718,7 +720,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector to update
         @param[in] source the bit vector to subtract
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t common_words, target_words, index;
         assert(target);
@@ -744,7 +746,7 @@ class Vector(_StructRenderer, Composite):
         @param[in,out] target the bit vector to update
         @param[in] source the bit vector to XOR with
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t common_words, index;
         assert(target);
@@ -775,7 +777,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] left the first bit vector
         @param[in] right the second bit vector
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t max_size, left_words, right_words, common_words, index;
         assert(target);
@@ -812,7 +814,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] left the first bit vector
         @param[in] right the second bit vector
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t min_size, target_words, index;
         assert(target);
@@ -841,7 +843,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] left the first bit vector
         @param[in] right the bit vector to subtract
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t left_words, right_words, common_words, index;
         assert(target);
@@ -874,7 +876,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] left the first bit vector
         @param[in] right the second bit vector
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t max_size, left_words, right_words, common_words, index;
         assert(target);
@@ -912,7 +914,7 @@ class Vector(_StructRenderer, Composite):
         @param[in] right the candidate superset
         @return non-zero if left is a subset of right, zero otherwise
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t word_bits = sizeof(size_t) * 8;
         size_t common_words, left_words, right_words, index;
         assert(left);

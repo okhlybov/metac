@@ -47,7 +47,7 @@ class Range(_Range, Forward):
         @return the range covering the whole multimap {order_doc}
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.range = {self._range.new(f"&{m.iterable}->set")};
@@ -55,7 +55,7 @@ class Range(_Range, Forward):
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._range.empty(_target_range)};
       """
@@ -68,7 +68,7 @@ class Range(_Range, Forward):
         @param[in] target the non-empty range to inspect
         @return a constant view of the front index
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self._entry.index_view(self._range.front_view(_target_range)).bind(self.index.view_type)};
@@ -76,7 +76,7 @@ class Range(_Range, Forward):
 
     with self.front as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -85,7 +85,7 @@ class Range(_Range, Forward):
       """
 
     with self.front_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self._entry.element_view(self._range.front_view(_target_range)).bind(self.element.view_type)};
@@ -99,7 +99,7 @@ class Range(_Range, Forward):
         @return a copy of the front index
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -108,7 +108,7 @@ class Range(_Range, Forward):
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         {self._range.move_front(_target_range)};
@@ -122,7 +122,7 @@ class Range(_Range, Forward):
           @param[in] target the range to measure
           @return number of elements
         """) as m:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           return {self._range.size(_target_range)};
         """
@@ -149,8 +149,16 @@ class Map(Multimapping, Ordered):
     self.range = Range(self)
 
   @property
+  def comparable(self):
+    return self.index.comparable and self.element.comparable
+
+  @property
   def orderable(self):
-    return True
+    return self.index.orderable and self.element.orderable
+
+  @property
+  def hashable(self):
+    return self.index.hashable and self.element.hashable
 
   def _render_struct(self, stream, header):
     super()._render_struct(stream, header)
@@ -183,59 +191,70 @@ class Map(Multimapping, Ordered):
     _right = set.variable("right->set")
 
     with self.create as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {set.create(_target)};
       """
 
     with self.destroy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {set.destroy(_target)};
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         {set.copy(_target, _source)};
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         {set.move(_target, _source)};
       """
 
+    # Compare both keys and values positionally (equal keys stay in FIFO order),
+    # matching compare() and hash() over the underlying entry array.
     with self.equal as m:
-      m.code = f"""
+      m.code = lambda m: f"""
+        size_t i;
         assert(left);
         assert(right);
-        return {set.equal(_left, _right)};
+        if(left == right) return 1;
+        if(left->set.size != right->set.size) return 0;
+        for(i = 0; i < left->set.size; ++i) {{
+          if(!{self.index.equal(self.index.variable("left->set.elements[i].index"), self.index.variable("right->set.elements[i].index"))}) return 0;
+          if(!{self.element.equal(self.element.variable("left->set.elements[i].element"), self.element.variable("right->set.elements[i].element"))}) return 0;
+        }}
+        return 1;
       """
 
     with self.hash as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {set.hash(_target)};
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {set.empty(_target)};
       """
 
     with self.size as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {set.size(_target)};
       """
 
     with self.view as m:
       found = Indirection(entry, constant=True).variable("found")
-      m.code = f"""
+      m.code = lambda m: f"""
         {_entry.definition};
         {found.definition};
         assert(target);
@@ -249,7 +268,7 @@ class Map(Multimapping, Ordered):
       """
 
     with self.indexed as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.view(m.target, m.index)} != NULL;
       """
@@ -257,7 +276,7 @@ class Map(Multimapping, Ordered):
     with self.get as m:
       _element_p = entry.element_p.variable("element_p")
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {_element_p.definition};
         {result.definition};
         assert(target);
@@ -268,7 +287,7 @@ class Map(Multimapping, Ordered):
       """
 
     with self.put as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {_entry.definition};
         assert(target);
         {entry.emplace_index(_entry, m.index)};
@@ -295,7 +314,8 @@ class Map(Multimapping, Ordered):
       m.code = _emplace_code
 
     with self.remove as m:
-      m.code = f"""
+      m.constraint = lambda: (self.index.comparable or self.index.orderable) and self.index.copyable and set.remove.active
+      m.code = lambda m: f"""
         {_entry.definition};
         int removed;
         assert(target);
@@ -306,7 +326,8 @@ class Map(Multimapping, Ordered):
       """
 
     with self.wipe as m:
-      m.code = f"""
+      m.constraint = lambda: (self.index.comparable or self.index.orderable) and self.index.copyable and set.wipe.active
+      m.code = lambda m: f"""
         {_entry.definition};
         size_t wiped;
         assert(target);
@@ -317,7 +338,7 @@ class Map(Multimapping, Ordered):
       """
 
     with self.count as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {_entry.definition};
         size_t cnt;
         assert(target);
@@ -329,7 +350,7 @@ class Map(Multimapping, Ordered):
 
     with self.equal_range as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         {_entry.definition};
         assert(target);
@@ -346,49 +367,50 @@ class Map(Multimapping, Ordered):
         @param[in] target the multimap to query
         @return the current capacity
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {set.capacity(_target)};
       """
 
-    with self.method(None, "reserve", {"target": inout(self), "capacity": std.size_t}, brief="Reserve storage capacity",
+    with self.method(None, "reserve", {"target": inout(self), "capacity": std.size_t},
+      constraint=lambda: self._set.reserve.active, brief="Reserve storage capacity",
       description="""
         Ensures the multimap has allocated storage for at least the given number of entries.
 
         @param[in,out] target the multimap to expand
         @param[in] capacity the minimum capacity to reserve
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {set.reserve(_target, m.capacity)};
       """
 
-    with self.method(None, "compact", {"target": inout(self)}, brief="Compact storage to fit current size",
+    with self.method(None, "compact", {"target": inout(self)},
+      constraint=lambda: self._set.compact.active, brief="Compact storage to fit current size",
       description="""
         Reduces the allocated capacity to match the current number of entries.
 
         @param[in,out] target the multimap to compact
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {set.compact(_target)};
       """
 
-    with self.compare as m:
-      elem_cmp = f"""
-        cmp = {self.element.compare(self.element.variable("left->set.elements[i].element"), self.element.variable("right->set.elements[i].element"))};
-        if(cmp != 0) return cmp;
-      """ if self.element.orderable else ""
-      m.code = f"""
-        size_t i, min_size;
-        int cmp;
-        assert(left);
-        assert(right);
-        min_size = left->set.size < right->set.size ? left->set.size : right->set.size;
-        for(i = 0; i < min_size; ++i) {{
-          cmp = {self.index.compare(self.index.variable("left->set.elements[i].index"), self.index.variable("right->set.elements[i].index"))};
-          if(cmp != 0) return cmp;
-          {elem_cmp}
-        }}
-        return left->set.size < right->set.size ? -1 : (left->set.size > right->set.size ? 1 : 0);
-      """
+    if self.orderable:
+      with self.compare as m:
+        m.code = lambda m: f"""
+          size_t i, min_size;
+          int cmp;
+          assert(left);
+          assert(right);
+          if(left == right) return 0;
+          min_size = left->set.size < right->set.size ? left->set.size : right->set.size;
+          for(i = 0; i < min_size; ++i) {{
+            cmp = {self.index.compare(self.index.variable("left->set.elements[i].index"), self.index.variable("right->set.elements[i].index"))};
+            if(cmp != 0) return cmp;
+            cmp = {self.element.compare(self.element.variable("left->set.elements[i].element"), self.element.variable("right->set.elements[i].element"))};
+            if(cmp != 0) return cmp;
+          }}
+          return left->set.size < right->set.size ? -1 : (left->set.size > right->set.size ? 1 : 0);
+        """

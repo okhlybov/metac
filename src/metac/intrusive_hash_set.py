@@ -49,19 +49,19 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     target_elements = self._slot_p.variable("target->elements")
     
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
       assert(target);
       return target->size;
     """
 
     with self.method("int", ("is", "element"), {"element": self.element}, visibility="internal", hidden=True, brief="Check if the element slot holds a live element (internal)") as m:
       elem_expr = f"(*{m.element})" if isinstance(self.element, Composite) and not isinstance(self.element, Indirection) else m.element
-      m.code = f"""
+      m.code = lambda m: f"""
         return {self.slot._engaged(elem_expr)};
       """
     
     with self.method(None, "allocate", {"target": inout(self), "capacity": std.size_t}, hidden=True, visibility="internal", brief="Allocate the element table with the capacity rounded up to a power of two (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(capacity > 0);
         target->size = 0;
@@ -74,7 +74,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     _target = self.variable("_target")
     
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->elements = NULL;
         target->capacity = target->size = target->tombstones = 0;
@@ -83,7 +83,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     with self.method(None, ("create", "capacity"), {"target": out(self), "capacity": std.size_t}, hidden=True, visibility="internal",
       references=(self.allocate, self.create),
       brief="Create set with given capacity (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         if(capacity) {{
@@ -105,13 +105,13 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
         @param[out] target the set to construct
         @param[in] size the estimated element count used to preallocate the element table
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self.create_capacity(m.target, f"(size_t)({m.size}/{self.capacity_threshold})")};
       """
     
     with self.method(Callable.Parameter(self._element_p), ("locate", "element"), {"target": self, "_index": out(std.size_t), "element": self.element}, visibility="internal", hidden=True, constraint=lambda: self.element.comparable, brief="Locate element by value (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index, start;
         {self._element_p} _element = NULL;
         assert(target);
@@ -146,7 +146,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
     
     with self.method(Callable.Parameter(self._element_p), ("locate", "slot"), {"target": self, "_index": out(std.size_t), "element": self.element}, visibility="internal", hidden=True, constraint=lambda: self.element.comparable, brief="Locate empty slot for element (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index, start;
         assert(target);
         assert(_index);
@@ -179,12 +179,12 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
         if self.element.moveable else
         f"{self.element.copy(self.locate_slot(_target, '&_index', target_element), target_element)};"
       )
-      m.code = f"""
+      m.code = lambda m: f"""
         {_target.definition};
         size_t index, _index, new_capacity;
         assert(target);
         new_capacity = _metac_ceil_power2((size_t)(new_size/{self.capacity_threshold})); /* predict new capacity after size changing respecting the desired capacity threshold */
-        if(new_capacity < target->capacity && new_capacity < (size_t)(target->size/{self.capacity_threshold})) new_capacity = target->capacity; /* prevent the new capacity to fall below minimum required for original set's elements */
+        if(new_capacity < target->capacity) new_capacity = target->capacity; /* never shrink a preallocated table */
         if(new_capacity < 8) new_capacity = 8; /* enforce minimum viable capacity */
         assert(target->size <= new_capacity); /* require the new capacity to be large enough for the set to contain all original elements */
         /* The probe chains terminate at empty slots only, so a table saturated with tombstones
@@ -206,7 +206,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
     
     with self.find_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert({self.is_element(m.element)});
@@ -218,7 +218,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     
     with self.destroy as m:
       if self.slot.destructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           if(target->elements) {{
@@ -228,7 +228,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
           }}
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           if(target->elements) {{
             {self.memory.free(target_elements)};
@@ -236,13 +236,13 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
         """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
     
     with self.put as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert({self.is_element(m.element)});
@@ -293,7 +293,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
 
     with self.remove as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert({self.is_element(m.element)});
@@ -306,10 +306,11 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
     
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(source);
+        if(target == source) return;
         {self.create_size(m.target, "source->size")};
         for(index = 0; index < source->capacity; ++index) {{
           if({self.slot.primed(source_slot)}) {{
@@ -319,9 +320,10 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         target->elements = source->elements;
         target->capacity = source->capacity;
         target->size = source->size;
@@ -333,7 +335,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     r = range.variable("r")
     
     with self.equal as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {r.definition};
         assert(left);
         assert(right);
@@ -397,7 +399,7 @@ class Range(_Range, Forward):
         @return the range covering the whole set in unspecified order
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -407,7 +409,7 @@ class Range(_Range, Forward):
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return target->front >= target->iterable->capacity;
       """
@@ -432,7 +434,7 @@ class Range(_Range, Forward):
       """
     
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         ++target->front;

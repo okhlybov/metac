@@ -96,13 +96,13 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
     destroy_i = f"{self.element.destroy(target_i)};" if self.element.destructible else ""
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
@@ -114,7 +114,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in] target the static vector to inspect
         @return maximum capacity of the vector
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self._capacity};
       """
@@ -126,19 +126,19 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in] target the static vector to inspect
         @return non-zero if full, zero otherwise
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == {self._capacity};
       """
 
     with self.indexed as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {m.index} < target->size;
       """
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->size = 0;
       """
@@ -154,14 +154,14 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in] size the number of default-initialized elements to create
       """) as m:
       if self.element.zero_initializable:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           assert({m.size} <= {self._capacity});
           target->size = {m.size};
           memset(target->elements, 0, {m.size} * sizeof(target->elements[0]));
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           assert({m.size} <= {self._capacity});
@@ -173,7 +173,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
 
     if self.destructible:
       with self.destroy as m:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           for(index = 0; index < target->size; ++index) {{
@@ -194,40 +194,43 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """
 
     with self.move as m:
-      move_elem = f"{self.element.move(target_i, source_i)};" if self.element.moveable else f"{self.element.copy(target_i, source_i)}; {self.element.destroy(source_i) if self.element.destructible else ''}"
-      m.code = lambda m: f"""
-        size_t index;
-        assert(target);
-        assert(source);
-        if(target == source) return;
-        target->size = source->size;
-        for(index = 0; index < source->size; ++index) {{
-          {move_elem}
-        }}
-        source->size = 0;
-      """
+      def _move(m):
+        move_elem = f"{self.element.move(target_i, source_i)};" if self.element.moveable else f"{self.element.copy(target_i, source_i)}; {self.element.destroy(source_i) if self.element.destructible else ''}"
+        return f"""
+          size_t index;
+          assert(target);
+          assert(source);
+          if(target == source) return;
+          target->size = source->size;
+          for(index = 0; index < source->size; ++index) {{
+            {move_elem}
+          }}
+          source->size = 0;
+        """
+      m.code = _move
 
     with self.swap as m:
-      move_left_to_right = f"{self.element.move(right_i, left_i)};" if self.element.moveable else f"{self.element.copy(right_i, left_i)}; {self.element.destroy(left_i) if self.element.destructible else ''}"
-      move_right_to_left = f"{self.element.move(left_i, right_i)};" if self.element.moveable else f"{self.element.copy(left_i, right_i)}; {self.element.destroy(right_i) if self.element.destructible else ''}"
-      m.code = f"""
-        size_t index, min_size, temp_size;
-        assert(left);
-        assert(right);
-        if(left == right) return;
-        min_size = left->size < right->size ? left->size : right->size;
-        for(index = 0; index < min_size; ++index) {{
-          {self.element.swap(left_i, right_i)};
-        }}
-        if(left->size > right->size) {{
-          for(index = min_size; index < left->size; ++index) {{
-            {move_left_to_right}
+      def _swap(m):
+        move_left_to_right = f"{self.element.move(right_i, left_i)};" if self.element.moveable else f"{self.element.copy(right_i, left_i)}; {self.element.destroy(left_i) if self.element.destructible else ''}"
+        move_right_to_left = f"{self.element.move(left_i, right_i)};" if self.element.moveable else f"{self.element.copy(left_i, right_i)}; {self.element.destroy(right_i) if self.element.destructible else ''}"
+        return f"""
+          size_t index, min_size, temp_size;
+          assert(left);
+          assert(right);
+          if(left == right) return;
+          min_size = left->size < right->size ? left->size : right->size;
+          for(index = 0; index < min_size; ++index) {{
+            {self.element.swap(left_i, right_i)};
           }}
-        }} else if(right->size > left->size) {{
-          for(index = min_size; index < right->size; ++index) {{
-            {move_right_to_left}
+          if(left->size > right->size) {{
+            for(index = min_size; index < left->size; ++index) {{
+              {move_left_to_right}
+            }}
+          }} else if(right->size > left->size) {{
+            for(index = min_size; index < right->size; ++index) {{
+              {move_right_to_left}
+            }}
           }}
-        }}
         temp_size = left->size;
         left->size = right->size;
         right->size = temp_size;
@@ -235,7 +238,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
 
     with self.get as m:
       result = m.result.variable("result")
-      m.inline_code = lambda m: f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert({self.indexed(m.target, m.index)});
@@ -338,7 +341,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """) as m:
       result = m.result.variable("result")
       last_slot = self.element.variable("target->elements[target->size]")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(target->size > 0);
@@ -348,7 +351,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """
 
     with self.put as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self.push(m.target, m.element)};
         return 1;
@@ -387,7 +390,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in,out] target the static vector to clear
       """) as m:
       if self.element.destructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           for(index = 0; index < target->size; ++index) {{
@@ -426,7 +429,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in] target the static vector to read from
         @return a constant view of the first element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self.view(m.target, 0)};
@@ -457,7 +460,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in] target the static vector to read from
         @return a constant view of the last element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self.view(m.target, "target->size - 1")};
@@ -470,7 +473,7 @@ class Packet(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in,out] target the static vector to inspect
         @return a pointer to the first element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->elements;
       """
@@ -501,7 +504,7 @@ class Range(_Range, DirectAccess):
         @return the range covering the static vector
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -511,7 +514,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->front >= target->back;
       """
@@ -531,7 +534,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         ++target->front;
@@ -552,7 +555,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_back as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->back;
@@ -571,7 +574,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(target->back >= target->front);
         return target->back - target->front;

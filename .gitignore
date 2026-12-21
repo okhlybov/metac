@@ -9,3 +9,4 @@ html
 __pycache__
 dist/
 src/metac.egg-info/
+ruby

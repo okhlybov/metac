@@ -35,6 +35,11 @@ import in your module script; the *type* is the class you instantiate with a con
 
 ## Maps
 
+In MetaC, maps and multimaps follow the same `Container` / `Indexable` split as sequences:
+**keys are indices** and **values are elements**. Use `indexed(m, key)` / `view(m, key)` for
+key lookup (`O(1)` expected for hash maps, `O(log n)` for ordered maps); `contains(m, value)`
+and `find_view(m, value)` perform an `O(n)` linear scan over stored **values**.
+
 | Module | Type | Documented as | Range | Notes |
 |---|---|---|---|---|
 | `metac.chained_hash_map` | `Map` | `ChainedHashMap<K, T>` | `ChainedHashMap<K, T>::Range` (forward) | bucket chaining over an internal entry set |

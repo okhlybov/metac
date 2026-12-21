@@ -30,15 +30,16 @@ class Record(_StructRenderer, Composite):
     # The member-wise bodies are built lazily: the members of the records failing the
     # respective trait have their operations inactive so the eager construction would
     # render them disabled - the constraints gate the rendering alone
-    with self.create as m:
-      def _create(m):
-        code = []
-        target = f"({m.target.bind(self)})"
-        for field, type in self.fields.items():
-          code.append(type.create(type.variable(f"{target}.{field}")))
-          code.append(";")
-        return str().join([str(x) for x in code])
-      m.inline_code = _create
+    if all(type.default_constructible for type in self.fields.values()):
+      with self.create as m:
+        def _create(m):
+          code = []
+          target = f"({m.target.bind(self)})"
+          for field, type in self.fields.items():
+            code.append(type.create(type.variable(f"{target}.{field}")))
+            code.append(";")
+          return str().join([str(x) for x in code])
+        m.inline_code = _create
 
     with self.destroy as m:
       def _destroy(m):
@@ -63,7 +64,7 @@ class Record(_StructRenderer, Composite):
 
     with self.copy as m:
       def _copy(m):
-        code = []
+        code = [f"if({m.target} == {m.source}) return;"]
         target = f"({m.target.bind(self)})"
         source = f"({m.source.bind(self)})"
         for field, type in self.fields.items():
@@ -75,7 +76,7 @@ class Record(_StructRenderer, Composite):
     with self.move as m:
       def _move(m):
         # Built lazily: the fields of the non movable records have their moves inactive
-        code = []
+        code = [f"if({m.target} == {m.source}) return;"]
         target = f"({m.target.bind(self)})"
         source = f"({m.source.bind(self)})"
         for field, type in self.fields.items():
@@ -214,7 +215,7 @@ class Record(_StructRenderer, Composite):
     
   @property
   def constructible(self):
-    return all(type.constructible for type in self.fields.values())
+    return all(type.default_constructible for type in self.fields.values())
 
   @property
   def destructible(self):

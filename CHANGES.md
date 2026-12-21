@@ -1,8 +1,12 @@
 #
 
-- Fast shutdown bypassing CPython's memory reclamation
+- Extensive property caching for massive generation speedup.
+- Fast shutdown bypassing CPython's memory reclamation.
 - C++ -style types parametrization.
 - SCons stage directory.
+- Aiasing/self aliasing checks & fixes.
+- Edge cases fixes.
+- Strict ordering/hashing of floating point values.
 - CI fixes.
 
 # 0.0.3

@@ -44,6 +44,9 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
   def _capacity(self, target):
     raise NotImplementedError
 
+  def _ensure_capacity(self, target):
+    return ""
+
   # Sortable/Bisectable protocol handlers - the ring maps the logical index onto
   # the physical slot through the modulo of the head offset
   def _element(self, target, index):
@@ -56,13 +59,13 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
     super().__setup__()
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
@@ -74,7 +77,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
         @param[in] target the circular buffer to query
         @return the maximum capacity
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self._capacity("target")};
       """
@@ -86,13 +89,13 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
         @param[in] target the circular buffer to query
         @return non-zero if the circular buffer is full, zero otherwise
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == {self._capacity("target")};
       """
 
     with self.indexed as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {m.index} < target->size;
       """
@@ -100,7 +103,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
     with self.get as m:
       result = m.result.variable("result")
       slot = self.element.variable(f"target->elements[(target->head + ({m.index})) % {self._capacity('target')}]")
-      m.inline_code = lambda m: f"""
+      m.inline_code = lambda m, result=result, slot=slot: f"""
         {result.definition};
         assert(target);
         assert({self.indexed(m.target, m.index)});
@@ -110,7 +113,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
 
     with self.view as m:
       slot = self.element.variable(f"target->elements[(target->head + ({m.index})) % {self._capacity('target')}]")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert({self.indexed(m.target, m.index)});
         return {slot.bind(m.result)};
@@ -165,7 +168,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
         @param[in] target the circular buffer to read from - must not be empty
         @return constant view of the front element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self.view(m.target, 0)};
@@ -197,7 +200,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
         @param[in] target the circular buffer to read from - must not be empty
         @return constant view of the back element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self.view(m.target, "target->size - 1")};
@@ -232,6 +235,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
           """
         return f"""
           assert(target);
+          {self._ensure_capacity("target")}
           assert({cap} > 0);
           if(target->size == {cap}) {{
             {overwrite_body}
@@ -252,7 +256,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
         @param[in,out] target the circular buffer to append to
         @param[in] element the element to append
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self.push(m.target, m.element)};
       """
@@ -282,6 +286,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
         return f"""
           size_t new_head;
           assert(target);
+          {self._ensure_capacity("target")}
           assert({cap} > 0);
           new_head = (target->head + {cap} - 1) % {cap};
           if(target->size == {cap}) {{
@@ -306,7 +311,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
       head_slot = self.element.variable("target->elements[target->head]")
       destroy_head = f"{self.element.destroy(head_slot)};" if self.element.destructible else ""
       new_slot = self.element.variable(f"target->elements[(target->head + target->size) % {self._capacity('target')}]")
-      m.code = f"""
+      m.code = lambda m, create_args=create_args, head_slot=head_slot: f"""
         assert(target);
         assert({self._capacity("target")} > 0);
         if(target->size == {self._capacity("target")}) {{
@@ -332,7 +337,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
       new_head_slot = self.element.variable("target->elements[new_head]")
       destroy_new_head = f"{self.element.destroy(new_head_slot)};" if self.element.destructible else ""
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t new_head;
         assert(target);
         assert({self._capacity("target")} > 0);
@@ -357,7 +362,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
       """) as m:
       result = m.result.variable("result")
       head_slot = self.element.variable("target->elements[target->head]")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -377,7 +382,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
         @param[in,out] target the circular buffer to pop from - must not be empty
         @return the removed front element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self.pop(m.target)};
       """
@@ -392,7 +397,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
       """) as m:
       result = m.result.variable("result")
       back_slot = self.element.variable(f"target->elements[back_idx]")
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t back_idx;
         {result.definition};
         assert(target);
@@ -405,7 +410,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
       """
 
     with self.put as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self.push(m.target, m.element)};
         return 1;
@@ -450,7 +455,7 @@ class _CircularBuffer(_StructRenderer, Assignable, Sortable, Sequential, Inserta
       """) as m:
       target_i = self.element.variable(f"target->elements[(target->head + index) % {self._capacity('target')}]")
       destroy_elem = f"{self.element.destroy(target_i)};" if self.element.destructible else ""
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         for(index = 0; index < target->size; ++index) {{
@@ -511,7 +516,7 @@ class Static(_CircularBuffer):
     """
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->head = 0;
         target->size = 0;
@@ -520,7 +525,7 @@ class Static(_CircularBuffer):
     if self.element.destructible:
       with self.destroy as m:
         target_i = self.element.variable(f"target->elements[(target->head + index) % {self._fixed_capacity}]")
-        m.code = f"""
+        m.code = lambda m, target_i=target_i: f"""
           size_t index;
           assert(target);
           for(index = 0; index < target->size; ++index) {{
@@ -531,10 +536,11 @@ class Static(_CircularBuffer):
     with self.copy as m:
       target_i = self.element.variable("target->elements[index]")
       source_i = self.element.variable(f"source->elements[(source->head + index) % {self._fixed_capacity}]")
-      m.code = lambda m: f"""
+      m.code = lambda m, source_i=source_i, target_i=target_i: f"""
         size_t index;
         assert(target);
         assert(source);
+        if(target == source) return;
         target->head = 0;
         target->size = source->size;
         for(index = 0; index < source->size; ++index) {{
@@ -545,28 +551,30 @@ class Static(_CircularBuffer):
     with self.move as m:
       target_i = self.element.variable("target->elements[index]")
       source_i = self.element.variable(f"source->elements[(source->head + index) % {self._fixed_capacity}]")
-      destroy_src = f"{self.element.destroy(source_i)};" if self.element.destructible else ""
-      transfer_element = (
-        f"{self.element.move(target_i, source_i)};"
-        if self.element.moveable else
-        f"{self.element.copy(target_i, source_i)}; {destroy_src}"
-      )
-      m.code = lambda m: f"""
-        size_t index;
-        assert(target);
-        assert(source);
-        if(target == source) return;
-        target->head = 0;
-        target->size = source->size;
-        for(index = 0; index < source->size; ++index) {{
-          {transfer_element}
-        }}
-        source->head = 0;
-        source->size = 0;
-      """
+      def _move(m, target_i=target_i, source_i=source_i):
+        destroy_src = f"{self.element.destroy(source_i)};" if self.element.destructible else ""
+        transfer_element = (
+          f"{self.element.move(target_i, source_i)};"
+          if self.element.moveable else
+          f"{self.element.copy(target_i, source_i)}; {destroy_src}"
+        )
+        return f"""
+          size_t index;
+          assert(target);
+          assert(source);
+          if(target == source) return;
+          target->head = 0;
+          target->size = source->size;
+          for(index = 0; index < source->size; ++index) {{
+            {transfer_element}
+          }}
+          source->head = 0;
+          source->size = 0;
+        """
+      m.code = _move
 
     with self.swap as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.name} temp;
         assert(left);
         assert(right);
@@ -595,6 +603,14 @@ class Dynamic(_CircularBuffer):
 
   def _capacity(self, target):
     return f"({target}->capacity)"
+
+  def _ensure_capacity(self, target):
+    return f"""if({target}->capacity == 0) {{
+      {target}->capacity = 8;
+      {target}->elements = {self.memory.allocate(self.element, f"{target}->capacity")};
+      {target}->head = 0;
+      {target}->size = 0;
+    }}"""
 
   def _render_struct(self, stream, header):
     super()._render_struct(stream, header)
@@ -626,7 +642,7 @@ class Dynamic(_CircularBuffer):
         @param[out] target the circular buffer to construct
         @param[in] capacity maximum number of elements the buffer can hold - must be greater than zero
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(capacity > 0);
         target->elements = {self.memory.allocate(self.element, "capacity")};
@@ -643,7 +659,7 @@ class Dynamic(_CircularBuffer):
           {self.element.destroy(self.element.variable("target->elements[slot]"))};
         }}
       """ if self.element.destructible else ""
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(target->elements) {{
           {destroy_elements}
@@ -656,7 +672,14 @@ class Dynamic(_CircularBuffer):
         size_t index;
         assert(target);
         assert(source);
-        assert(source->capacity > 0);
+        if(target == source) return;
+        if(source->capacity == 0) {{
+          target->elements = NULL;
+          target->head = 0;
+          target->size = 0;
+          target->capacity = 0;
+          return;
+        }}
         target->elements = {self.memory.allocate(self.element, "source->capacity")};
         target->head = 0;
         target->size = source->size;
@@ -668,9 +691,10 @@ class Dynamic(_CircularBuffer):
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         target->elements = source->elements;
         target->head = source->head;
         target->size = source->size;
@@ -682,7 +706,7 @@ class Dynamic(_CircularBuffer):
       """
 
     with self.swap as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {Indirection(self.element)} tmp_elements;
         size_t tmp_head, tmp_size, tmp_capacity;
         assert(left);
@@ -763,7 +787,7 @@ class Range(_Range, DirectAccess):
         @return the range covering the circular buffer
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -773,7 +797,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->front >= target->back;
       """
@@ -793,7 +817,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         ++target->front;
@@ -814,7 +838,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_back as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->back;
@@ -833,7 +857,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(target->back >= target->front);
         return target->back - target->front;

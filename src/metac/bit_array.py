@@ -45,20 +45,21 @@ class Array(_StructRenderer, Composite):
     # --- value protocol ---
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         memset(target->words, 0, {self._word_count});
       """
 
     with self.copy as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         memcpy(target->words, source->words, {self._word_count});
       """
 
     with self.equal as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(left);
         assert(right);
         return memcmp(left->words, right->words, {self._word_count}) == 0;
@@ -91,7 +92,7 @@ class Array(_StructRenderer, Composite):
         @param[in] target the bit array
         @return the total number of bits
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         (void)target;
         return {self._capacity};
@@ -105,7 +106,7 @@ class Array(_StructRenderer, Composite):
         @param[in] target the bit array
         @return the number of set bits
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index, count = 0;
         unsigned char b;
         assert(target);
@@ -124,7 +125,7 @@ class Array(_StructRenderer, Composite):
         @param[in] target the bit array
         @return non-zero if any bit is set, zero otherwise
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         for(index = 0; index < {self._word_count}; ++index) {{
@@ -142,7 +143,7 @@ class Array(_StructRenderer, Composite):
         @return non-zero if all bits are zero, zero otherwise
       """) as m:
       any_call = self.any(m.target)
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return !{any_call};
       """
@@ -156,7 +157,7 @@ class Array(_StructRenderer, Composite):
         @param[in] target the bit array
         @return index of the first set bit, or the capacity if none
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         unsigned char b;
         size_t bit;
@@ -182,7 +183,7 @@ class Array(_StructRenderer, Composite):
         @param[in,out] target the bit array
         @param[in] index the position to set
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(index < {self._capacity});
         target->words[index >> 3] |= (unsigned char)(1 << (index & 7));
@@ -196,7 +197,7 @@ class Array(_StructRenderer, Composite):
         @param[in,out] target the bit array
         @param[in] index the position to clear
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(index < {self._capacity});
         target->words[index >> 3] &= (unsigned char)~(1 << (index & 7));
@@ -210,7 +211,7 @@ class Array(_StructRenderer, Composite):
         @param[in,out] target the bit array
         @param[in] index the position to flip
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(index < {self._capacity});
         target->words[index >> 3] ^= (unsigned char)(1 << (index & 7));
@@ -225,7 +226,7 @@ class Array(_StructRenderer, Composite):
         @param[in] index the position to test
         @return 1 if the bit is set, 0 otherwise
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(index < {self._capacity});
         return (target->words[index >> 3] >> (index & 7)) & 1;
@@ -240,7 +241,7 @@ class Array(_StructRenderer, Composite):
 
         @param[in,out] target the bit array
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         memset(target->words, 0xFF, {self._word_count});
         target->words[{self._word_count - 1}] &= 0x{self._tail_mask:02x};
@@ -253,7 +254,7 @@ class Array(_StructRenderer, Composite):
 
         @param[in,out] target the bit array
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         for(index = 0; index < {self._word_count}; ++index) target->words[index] = (unsigned char)~target->words[index];
@@ -272,7 +273,7 @@ class Array(_StructRenderer, Composite):
         @param[in,out] target the bit array to update
         @param[in] source the bit array to merge in
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(source);
@@ -289,7 +290,7 @@ class Array(_StructRenderer, Composite):
         @param[in,out] target the bit array to update
         @param[in] source the bit array to intersect with
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(source);
@@ -306,7 +307,7 @@ class Array(_StructRenderer, Composite):
         @param[in,out] target the bit array to update
         @param[in] source the bit array to subtract
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(source);
@@ -323,7 +324,7 @@ class Array(_StructRenderer, Composite):
         @param[in,out] target the bit array to update
         @param[in] source the bit array to XOR with
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(source);
@@ -343,7 +344,7 @@ class Array(_StructRenderer, Composite):
         @param[in] left the first bit array
         @param[in] right the second bit array
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(left);
@@ -362,7 +363,7 @@ class Array(_StructRenderer, Composite):
         @param[in] left the first bit array
         @param[in] right the second bit array
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(left);
@@ -381,7 +382,7 @@ class Array(_StructRenderer, Composite):
         @param[in] left the first bit array
         @param[in] right the bit array to subtract
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(left);
@@ -400,7 +401,7 @@ class Array(_StructRenderer, Composite):
         @param[in] left the first bit array
         @param[in] right the second bit array
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(left);
@@ -421,7 +422,7 @@ class Array(_StructRenderer, Composite):
         @param[in] right the candidate superset
         @return non-zero if left is a subset of right, zero otherwise
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(left);
         assert(right);

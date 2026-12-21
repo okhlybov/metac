@@ -7,7 +7,7 @@ from metac.core import inout, _type, _StructRenderer, Indirection, Callable
 
 
 #
-class Set(_StructRenderer, metac.set.Set, Ordered):
+class Set(_StructRenderer, metac.set._Treelike, metac.set.Set, Ordered):
 
   brief = "Ordered set of distinct values implemented as a red-black tree - iterates in sorted order"
 
@@ -42,19 +42,19 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     z_element = self.element.variable("z->element")
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->root = NULL;
         target->size = 0;
@@ -62,7 +62,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
 
     with self.destroy as m:
       _destroy = self.element.destroy(node_element) if self.element.destructible else str()
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* p;
         assert(target);
@@ -85,7 +85,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.method(None, ("rotate", "left"), {"target": inout(self), "n": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", brief="Rotate left (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* r;
         {self.node}* p;
         assert(target);
@@ -104,7 +104,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.method(None, ("rotate", "right"), {"target": inout(self), "n": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", brief="Rotate right (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* l;
         {self.node}* p;
         assert(target);
@@ -123,7 +123,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.method(None, "transplant", {"target": inout(self), "u": Callable.Parameter(self._node_p), "v": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", brief="Transplant subtrees (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* p;
         assert(target);
         assert(u);
@@ -135,7 +135,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.find_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         int order;
         assert(target);
@@ -151,7 +151,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     # Shared bottom-up insertion fixup - the single source of the CLRS rebalancing
     # for both put() and emplace(), which link the fresh red node and delegate here
     with self.method(None, ("rebalance", "insert"), {"target": inout(self), "n": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", brief="Rebalance after linking the freshly inserted red node (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* p;
         {self.node}* g;
         {self.node}* u;
@@ -203,7 +203,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.put as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* parent;
         {self.node}* curr;
@@ -237,7 +237,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     with self.method("int", "plant", {"target": inout(self), "element": inout(self.element)}, hidden=True, visibility="internal",
       constraint=lambda: self.element.copyable or self.element.moveable, brief="Plant a verified-absent element into the tree (internal)") as m:
       _insert = self.element.move if self.element.moveable else self.element.copy
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* parent;
         {self.node}* curr;
@@ -300,7 +300,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
 
     with self.remove as m:
       _destroy_z_element = self.element.destroy(z_element) if self.element.destructible else str()
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* z;
         {self.node}* y;
         {self.node}* x;
@@ -415,59 +415,6 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         return 1;
       """
 
-    range = self.range
-    r = range.variable("r")
-
-    with self.copy as m:
-      m.code = f"""
-        {r.definition};
-        assert(target);
-        assert(source);
-        {self.create(m.target)};
-        for({r} = {range.new(m.source)}; !{range.empty(r)}; {range.move_front(r)}) {{
-          {self.put(m.target, range.front_view(r))};
-        }}
-      """
-
-    with self.move as m:
-      m.code = f"""
-        assert(target);
-        assert(source);
-        target->root = source->root;
-        target->size = source->size;
-        {self.create(m.source)};
-      """
-
-    with self.equal as m:
-      m.code = f"""
-        {r.definition};
-        assert(left);
-        assert(right);
-        if({self.size(m.left)} == {self.size(m.right)}) {{
-          for({r} = {range.new(m.left)}; !{range.empty(r)}; {range.move_front(r)}) {{
-            if(!{self.contains(m.right, range.front_view(r))}) return 0;
-          }}
-          return 1;
-        }} else return 0;
-      """
-
-    rl = range.variable("left_r")
-    rr = range.variable("right_r")
-
-    with self.compare as m:
-      m.code = f"""
-        {rl.definition};
-        {rr.definition};
-        int order;
-        assert(left);
-        assert(right);
-        for({rl} = {range.new(m.left)}, {rr} = {range.new(m.right)}; !{range.empty(rl)} && !{range.empty(rr)}; {range.move_front(rl)}, {range.move_front(rr)}) {{
-          order = {self.element.compare(range.front_view(rl), range.front_view(rr))};
-          if(order) return order;
-        }}
-        return {range.empty(rl)} ? ({range.empty(rr)} ? 0 : -1) : +1;
-      """
-
 
   def _render_struct(self, stream, header):
     stream.append(f"""
@@ -522,7 +469,7 @@ class Range(_Range, Bidirectional):
         @return the range covering the whole set in ascending order
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -540,14 +487,14 @@ class Range(_Range, Bidirectional):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->remaining == 0;
       """
 
     with self.front as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -556,14 +503,14 @@ class Range(_Range, Bidirectional):
       """
 
     with self.front_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {front_element.bind(self.iterable.element.view_type)};
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.iterable.node}* p;
         assert(target);
         assert(!{self.empty(m.target)});
@@ -585,7 +532,7 @@ class Range(_Range, Bidirectional):
 
     with self.back as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -594,14 +541,14 @@ class Range(_Range, Bidirectional):
       """
 
     with self.back_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {back_element.bind(self.iterable.element.view_type)};
       """
 
     with self.move_back as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.iterable.node}* p;
         assert(target);
         assert(!{self.empty(m.target)});

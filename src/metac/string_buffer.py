@@ -23,9 +23,10 @@ class Buffer(_StructRenderer, Composite):
     
     self._string = String(self._decorate_component("string"), visibility="internal", formatting_operations=False)
     self._chunks = TieredVector(self._decorate_component("chunks"), self._string, chunk_shift=self.chunk_shift, visibility="internal", sorting_operations=False)
+    self._chunk_lengths = TieredVector(self._decorate_component("lengths"), std.size_t, chunk_shift=self.chunk_shift, visibility="internal", sorting_operations=False)
     self._variant = Variant(self._decorate_component("variant"), {"string": self._string, "chunks": self._chunks}, visibility="internal")
     
-    self.dependencies.update([self._string, self._chunks, self._variant])
+    self.dependencies.update([self._string, self._chunks, self._chunk_lengths, self._variant])
 
   def _render_struct(self, stream, header):
     super()._render_struct(stream, header)
@@ -35,6 +36,7 @@ class Buffer(_StructRenderer, Composite):
         {std.size_t} scratch_size; /**< @private */
         {std.char} scratch[{self.scratch_capacity + 1}]; /**< @private */
         {self._variant} variant; /**< @private */
+        {self._chunk_lengths} chunk_lengths; /**< @private */
       }};
     """)
 
@@ -80,7 +82,7 @@ class Buffer(_StructRenderer, Composite):
     """
 
     with self.create as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         target->length = 0;
         target->scratch_size = 0;
@@ -90,7 +92,7 @@ class Buffer(_StructRenderer, Composite):
       """
 
     with self.destroy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(target->variant.tag == 0) {{
           if(target->variant.value.string && target->variant.value.string != _metac_empty_string) {{
@@ -98,27 +100,49 @@ class Buffer(_StructRenderer, Composite):
           }}
         }} else if(target->variant.tag == 1) {{
           {self._chunks.destroy("(&target->variant.value.chunks)")};
+          {self._chunk_lengths.destroy("(&target->chunk_lengths)")};
         }}
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
+        size_t i, count, chunk_len, old_len;
+        char* chunk;
+        const char* src_chunk;
         assert(target);
         assert(source);
+        if(target == source) return;
         target->length = source->length;
         target->scratch_size = source->scratch_size;
         if(source->scratch_size > 0) {{
           memcpy(target->scratch, source->scratch, source->scratch_size);
         }}
         if(source->variant.tag == 0) {{
+          old_len = source->length - source->scratch_size;
           if(source->variant.value.string && source->variant.value.string != _metac_empty_string) {{
-            target->variant.value.string = {self._string.new("source->variant.value.string")};
+            chunk = (char*)_metac_malloc(old_len + 1);
+            memcpy(chunk, source->variant.value.string, old_len);
+            chunk[old_len] = '\\0';
+            target->variant.value.string = chunk;
           }} else {{
             target->variant.value.string = (char*)_metac_empty_string;
           }}
           target->variant.tag = 0;
         }} else if(source->variant.tag == 1) {{
-          {self._chunks.copy("(&target->variant.value.chunks)", "(&source->variant.value.chunks)")};
+          count = source->variant.value.chunks.size;
+          {self._chunks.create("(&target->variant.value.chunks)")};
+          {self._chunk_lengths.create("(&target->chunk_lengths)")};
+          for(i = 0; i < count; ++i) {{
+            src_chunk = source->variant.value.chunks.chunks[i >> {self.chunk_shift}][i & {self._chunks.chunk_mask}];
+            chunk_len = source->chunk_lengths.chunks[i >> {self.chunk_shift}][i & {self._chunk_lengths.chunk_mask}];
+            chunk = (char*)_metac_malloc(chunk_len + 1);
+            if(src_chunk && chunk_len > 0) {{
+              memcpy(chunk, src_chunk, chunk_len);
+            }}
+            chunk[chunk_len] = '\\0';
+            {self._chunks.push_move("(&target->variant.value.chunks)", "chunk")};
+            {self._chunk_lengths.push("(&target->chunk_lengths)", "chunk_len")};
+          }}
           target->variant.tag = 1;
         }} else {{
           target->variant.tag = -1;
@@ -126,9 +150,10 @@ class Buffer(_StructRenderer, Composite):
       """
 
     with self.move as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         *target = *source;
         {self.create("source")};
       """
@@ -163,7 +188,7 @@ class Buffer(_StructRenderer, Composite):
 
         @param[in,out] target the string buffer to clear
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(target->variant.tag == 0) {{
           if(target->variant.value.string && target->variant.value.string != _metac_empty_string) {{
@@ -171,6 +196,7 @@ class Buffer(_StructRenderer, Composite):
           }}
         }} else if(target->variant.tag == 1) {{
           {self._chunks.destroy("(&target->variant.value.chunks)")};
+          {self._chunk_lengths.destroy("(&target->chunk_lengths)")};
         }}
         target->variant.tag = 0;
         target->variant.value.string = (char*)_metac_empty_string;
@@ -181,32 +207,45 @@ class Buffer(_StructRenderer, Composite):
 
     self._ensure_chunks = self.method(None, ("ensure", "chunks"), {"target": inout(self)}, hidden=True, visibility="internal", brief="Ensure variant is in chunks mode (internal)")
     with self._ensure_chunks as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         char* old;
+        size_t old_len;
         assert(target);
         if(target->variant.tag == 1) return;
         if(target->variant.tag == 0) {{
           old = target->variant.value.string;
+          old_len = target->length - target->scratch_size;
           target->variant.tag = -1;
           {self._chunks.create("(&target->variant.value.chunks)")};
+          {self._chunk_lengths.create("(&target->chunk_lengths)")};
           target->variant.tag = 1;
-          if(old && old != _metac_empty_string && *old != '\\0') {{
+          if(old && old != _metac_empty_string && old_len > 0) {{
             {self._chunks.push_move("(&target->variant.value.chunks)", "old")};
+            {self._chunk_lengths.push("(&target->chunk_lengths)", "old_len")};
+          }} else if(old && old != _metac_empty_string) {{
+            free(old);
           }}
         }} else {{
           {self._chunks.create("(&target->variant.value.chunks)")};
+          {self._chunk_lengths.create("(&target->chunk_lengths)")};
           target->variant.tag = 1;
         }}
       """
 
     self._flush_scratch = self.method(None, ("flush", "scratch"), {"target": inout(self)}, hidden=True, visibility="internal", brief="Flush scratch buffer to chunks (internal)")
     with self._flush_scratch as m:
-      m.code = f"""
+      m.code = lambda m: f"""
+        char* chunk;
+        size_t len;
         assert(target);
         if(target->scratch_size == 0) return;
+        len = target->scratch_size;
         {self._ensure_chunks("target")};
-        target->scratch[target->scratch_size] = '\\0';
-        {self._chunks.push("(&target->variant.value.chunks)", "target->scratch")};
+        chunk = (char*)_metac_malloc(len + 1);
+        memcpy(chunk, target->scratch, len);
+        chunk[len] = '\\0';
+        {self._chunks.push_move("(&target->variant.value.chunks)", "chunk")};
+        {self._chunk_lengths.push("(&target->chunk_lengths)", "len")};
         target->scratch_size = 0;
       """
 
@@ -220,11 +259,10 @@ class Buffer(_StructRenderer, Composite):
         @param[in] str pointer to character sequence
         @param[in] size number of characters to push
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         char* chunk;
         assert(target);
         if(size == 0 || !str) return;
-        target->length += size;
         if(size <= ({self.scratch_capacity} - target->scratch_size)) {{
           memcpy(target->scratch + target->scratch_size, str, size);
           target->scratch_size += size;
@@ -239,8 +277,10 @@ class Buffer(_StructRenderer, Composite):
             chunk[size] = '\\0';
             {self._ensure_chunks("target")};
             {self._chunks.push_move("(&target->variant.value.chunks)", "chunk")};
+            {self._chunk_lengths.push("(&target->chunk_lengths)", "size")};
           }}
         }}
+        target->length += size;
       """
 
     with self.method(None, "push", {"target": inout(self), "str": Indirection(std.char, constant=True)},
@@ -252,7 +292,7 @@ class Buffer(_StructRenderer, Composite):
         @param[in,out] target the string buffer
         @param[in] str null-terminated string to append
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(str) {{
           {self.push_slice("target", "str", "strlen(str)")};
@@ -266,7 +306,7 @@ class Buffer(_StructRenderer, Composite):
         @param[in,out] target the string buffer
         @param[in] c character to append
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(target->scratch_size == {self.scratch_capacity}) {{
           {self._flush_scratch("target")};
@@ -290,7 +330,7 @@ class Buffer(_StructRenderer, Composite):
 
         @note This function relies on the C library `vsnprintf()` function and unconditionally returns -1 when it is missing.
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         #if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
           int size;
           char stack_buf[128];
@@ -483,7 +523,7 @@ class Buffer(_StructRenderer, Composite):
         @param[in,out] target the string buffer
         @return pointer to the null-terminated contiguous string
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t i, count, chunk_len;
         char* buf;
         char* p;
@@ -495,6 +535,7 @@ class Buffer(_StructRenderer, Composite):
         if(target->length == 0) {{
           if(target->variant.tag == 1) {{
             {self._chunks.destroy("(&target->variant.value.chunks)")};
+            {self._chunk_lengths.destroy("(&target->chunk_lengths)")};
           }}
           target->variant.tag = 0;
           target->variant.value.string = (char*)_metac_empty_string;
@@ -507,17 +548,18 @@ class Buffer(_StructRenderer, Composite):
           count = target->variant.value.chunks.size;
           for(i = 0; i < count; ++i) {{
             chunk = target->variant.value.chunks.chunks[i >> {self.chunk_shift}][i & {self._chunks.chunk_mask}];
-            if(chunk) {{
-              chunk_len = strlen(chunk);
+            chunk_len = target->chunk_lengths.chunks[i >> {self.chunk_shift}][i & {self._chunk_lengths.chunk_mask}];
+            if(chunk && chunk_len > 0) {{
               memcpy(p, chunk, chunk_len);
               p += chunk_len;
             }}
           }}
           {self._chunks.destroy("(&target->variant.value.chunks)")};
+          {self._chunk_lengths.destroy("(&target->chunk_lengths)")};
         }} else if(target->variant.tag == 0) {{
           char* old = target->variant.value.string;
           if(old && old != _metac_empty_string) {{
-            chunk_len = strlen(old);
+            chunk_len = target->length - target->scratch_size;
             memcpy(p, old, chunk_len);
             p += chunk_len;
             free(old);
@@ -545,7 +587,7 @@ class Buffer(_StructRenderer, Composite):
         @param[in,out] target the string buffer
         @return the owned null-terminated string
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         char* result;
         assert(target);
         {self.view("target")};

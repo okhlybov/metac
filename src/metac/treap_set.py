@@ -8,7 +8,7 @@ from metac.core import inout, out, _type, _StructRenderer, Indirection, Callable
 
 
 #
-class Set(_StructRenderer, metac.set.Set, Ordered):
+class Set(_StructRenderer, metac.set._Treelike, metac.set.Set, Ordered):
 
   brief = "Ordered set of distinct values implemented as a treap - iterates in sorted order"
   
@@ -47,19 +47,19 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     node_right = Expression(self._node_p, "n->right")
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->root = NULL;
         target->size = 0;
@@ -67,7 +67,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
 
     with self.destroy as m:
       _destroy = self.element.destroy(node_element) if self.element.destructible else str()
-      m.code = f"""
+      m.code = lambda m, _destroy=_destroy: f"""
         {self.node}* n;
         {self.node}* p;
         assert(target);
@@ -90,7 +90,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.method(Indirection(self._node_p), "link", {"target": inout(self), "node": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", brief="Get link to node (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(node);
         if(node->parent) return node->parent->left == node ? &node->parent->left : &node->parent->right;
@@ -98,7 +98,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.method(None, ("rotate", "left"), {"link": Callable.Parameter(Indirection(self._node_p))}, hidden=True, visibility="internal", brief="Rotate left at link (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* pivot;
         n = *link;
@@ -112,7 +112,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.method(None, ("rotate", "right"), {"link": Callable.Parameter(Indirection(self._node_p))}, hidden=True, visibility="internal", brief="Rotate right at link (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* pivot;
         n = *link;
@@ -126,7 +126,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.put as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* parent;
         {Indirection(self._node_p)} link;
@@ -163,7 +163,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     with self.method("int", "plant", {"target": inout(self), "element": inout(self.element)}, hidden=True, visibility="internal",
       constraint=lambda: self.element.copyable or self.element.moveable, brief="Plant a verified-absent element into the tree (internal)") as m:
       _insert = self.element.move if self.element.moveable else self.element.copy
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* parent;
         {Indirection(self._node_p)} link;
@@ -232,7 +232,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
 
     with self.remove as m:
       _destroy = self.element.destroy(node_element) if self.element.destructible else str()
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* child;
         int order;
@@ -261,7 +261,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.find_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         int order;
         assert(target);
@@ -277,63 +277,13 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     range = self.range
     r = range.variable("r")
 
-    with self.copy as m:
-      m.code = f"""
-        {r.definition};
-        assert(target);
-        assert(source);
-        {self.create(m.target)};
-        for({r} = {range.new(m.source)}; !{range.empty(r)}; {range.move_front(r)}) {{
-          {self.put(m.target, range.front_view(r))};
-        }}
-      """
-
-    with self.move as m:
-      m.code = f"""
-        assert(target);
-        assert(source);
-        target->root = source->root;
-        target->size = source->size;
-        {self.create(m.source)};
-      """
-
-    with self.equal as m:
-      m.code = f"""
-        {r.definition};
-        assert(left);
-        assert(right);
-        if({self.size(m.left)} == {self.size(m.right)}) {{
-          for({r} = {range.new(m.left)}; !{range.empty(r)}; {range.move_front(r)}) {{
-            if(!{self.contains(m.right, range.front_view(r))}) return 0;
-          }}
-          return 1;
-        }} else return 0;
-      """
-
-    rl = range.variable("left_r")
-    rr = range.variable("right_r")
-
-    with self.compare as m:
-      m.code = f"""
-        {rl.definition};
-        {rr.definition};
-        int order;
-        assert(left);
-        assert(right);
-        for({rl} = {range.new(m.left)}, {rr} = {range.new(m.right)}; !{range.empty(rl)} && !{range.empty(rr)}; {range.move_front(rl)}, {range.move_front(rr)}) {{
-          order = {self.element.compare(range.front_view(rl), range.front_view(rr))};
-          if(order) return order;
-        }}
-        return {range.empty(rl)} ? ({range.empty(rr)} ? 0 : -1) : +1;
-      """
-
     # The treap algebra: the split and the merge node operations give the O(m log(n/m))
     # implementations of the algebraic operations. Both operands are consumed - their nodes
     # are reused without copying and the other set is left empty. The parent links and the
     # element resources are maintained throughout
 
     with self.method(self._node_p, ("merge", "nodes"), {"left": Callable.Parameter(self._node_p), "right": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", brief="Merge two node trees (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         if(!{m.left}) return {m.right};
         if(!{m.right}) return {m.left};
         if({self.randomizer.priority(str(m.left))} > {self.randomizer.priority(str(m.right))}) {{
@@ -347,7 +297,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.method(None, ("split", "nodes"), {"tree": Callable.Parameter(self._node_p), "key": self.element, "left": out(Indirection(self._node_p)), "right": out(Indirection(self._node_p))}, hidden=True, visibility="internal", brief="Split node tree by key (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert({m.left});
         assert({m.right});
         if(!{m.tree}) {{
@@ -367,7 +317,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
 
     with self.method("int", ("discard", "equal"), {"root": inout(Indirection(self._node_p)), "key": self.element}, hidden=True, visibility="internal", brief="Discard element matching key (internal)") as m:
       destroy_element = str(self.element.destroy(self.element.variable("n->element"))) + ";" if self.element.destructible else str()
-      m.code = f"""
+      m.code = lambda m, destroy_element=destroy_element: f"""
         int order;
         {self.node}* n;
         {self.node}* parent;
@@ -396,7 +346,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
 
     with self.method(None, ("destroy", "root"), {"root": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", brief="Destroy node tree (internal)") as m:
       destroy_element = str(self.element.destroy(self.element.variable("n->element"))) + ";" if self.element.destructible else str()
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* p;
         if({m.root}) {m.root}->parent = NULL; /* detached trees carry stale root parents */
@@ -419,7 +369,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.method(std.size_t, "count", {"node": Callable.Parameter(self._node_p)}, hidden=True, visibility="internal", brief="Count nodes in tree (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         if(!{m.node}) return 0;
         return 1 + {self.count(f"{m.node}->left")} + {self.count(f"{m.node}->right")};
       """
@@ -703,7 +653,7 @@ class Range(_Range, Bidirectional):
         @return the range covering the whole set in ascending order
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -721,14 +671,14 @@ class Range(_Range, Bidirectional):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->remaining == 0;
       """
 
     with self.front as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -737,14 +687,14 @@ class Range(_Range, Bidirectional):
       """
 
     with self.front_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {front_element.bind(self.iterable.element.view_type)};
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.iterable.node}* p;
         assert(target);
         assert(!{self.empty(m.target)});
@@ -766,7 +716,7 @@ class Range(_Range, Bidirectional):
 
     with self.back as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -775,14 +725,14 @@ class Range(_Range, Bidirectional):
       """
 
     with self.back_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {back_element.bind(self.iterable.element.view_type)};
       """
 
     with self.move_back as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.iterable.node}* p;
         assert(target);
         assert(!{self.empty(m.target)});

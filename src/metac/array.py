@@ -22,7 +22,7 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
 
   @property
   def constructible(self):
-    return True
+    return self.default_constructible
 
   @property
   def default_constructible(self):
@@ -92,31 +92,31 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
     right_i = self.element.variable("right->elements[index]")
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return 0;
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self._size};
       """
 
     with self.indexed as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {m.index} < {self._size};
       """
 
     with self.create as m:
       if self.element.zero_initializable:
-        m.inline_code = f"""
+        m.inline_code = lambda m: f"""
           assert(target);
           memset(target->elements, 0, sizeof(target->elements));
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           for(index = 0; index < {self._size}; ++index) {{
@@ -127,23 +127,39 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
     with self.method(None, "fill", {"target": inout(self), "element": self.element}, constraint=lambda: self.element.copyable, brief="Fill all array elements with a copy of the given value",
       description="""
         Assigns the given value to every element of the array. Previous elements are destroyed if needed.
+        Safe when `element` aliases a slot inside the target array.
 
         @param[in,out] target the array to fill
         @param[in] element the value to assign to every position
       """) as m:
-      destroy_i = self.element.destroy(target_i) if self.element.destructible else ""
-      m.code = lambda m: f"""
-        size_t index;
-        assert(target);
-        for(index = 0; index < {self._size}; ++index) {{
-          {destroy_i};
-          {self.element.copy(target_i, m.element)};
-        }}
-      """
+      def _fill(m):
+        destroy_i = f"{self.element.destroy(target_i)};" if self.element.destructible else ""
+        if self.element.destructible and can_alias(self.element):
+          tmp = self.element.variable("_metac_fill_tmp")
+          return f"""
+            size_t index;
+            {tmp.definition};
+            assert(target);
+            {self.element.copy(tmp, m.element)};
+            for(index = 0; index < {self._size}; ++index) {{
+              {destroy_i}
+              {self.element.copy(target_i, tmp)};
+            }}
+            {self.element.destroy(tmp)};
+          """
+        return f"""
+          size_t index;
+          assert(target);
+          for(index = 0; index < {self._size}; ++index) {{
+            {destroy_i}
+            {self.element.copy(target_i, m.element)};
+          }}
+        """
+      m.code = _fill
 
     if self.destructible:
       with self.destroy as m:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           for(index = 0; index < {self._size}; ++index) {{
@@ -156,23 +172,25 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
         size_t index;
         assert(target);
         assert(source);
+        if(target == source) return;
         for(index = 0; index < {self._size}; ++index) {{
           {self.element.copy(target_i, source_i)};
         }}
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(source);
+        if(target == source) return;
         for(index = 0; index < {self._size}; ++index) {{
           {self.element.move(target_i, source_i)};
         }}
       """
 
     with self.swap as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(left);
         assert(right);
@@ -184,7 +202,7 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
     with self.get as m:
       result = m.result.variable("result")
       slot = self.element.variable(f"target->elements[{m.index}]")
-      m.inline_code = lambda m: f"""
+      m.inline_code = lambda m, slot=slot: f"""
         {result.definition};
         assert(target);
         assert({self.indexed(m.target, m.index)});
@@ -194,7 +212,7 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
 
     with self.view as m:
       slot = self.element.variable(f"target->elements[{m.index}]")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert({self.indexed(m.target, m.index)});
         return {slot.bind(m.result)};
@@ -264,7 +282,7 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
         @param[in] target the array to read from
         @return a constant view of the first element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self.view(m.target, 0)};
       """
@@ -292,7 +310,7 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
         @param[in] target the array to read from
         @return a constant view of the last element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self.view(m.target, self._size - 1)};
       """
@@ -304,7 +322,7 @@ class Array(_StructRenderer, Assignable, Sortable, Sequential):
         @param[in,out] target the array to inspect
         @return a pointer to the first element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->elements;
       """
@@ -335,7 +353,7 @@ class Range(_Range, DirectAccess):
         @return the range covering the whole array
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -345,7 +363,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->front >= target->back;
       """
@@ -365,7 +383,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         ++target->front;
@@ -386,7 +404,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_back as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->back;
@@ -405,7 +423,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(target->back >= target->front);
         return target->back - target->front;

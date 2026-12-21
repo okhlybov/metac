@@ -36,12 +36,14 @@ class Set(metac.flat_sets.Set, metac.multiset.Multiset):
         @return always returns 1
       """
       m.references.add(self.upper_bound)
-      pos_code = f"""
-        size_t pos, i;
-        assert(target);
-        pos = {self.upper_bound(m.target, m.element)};
-      """
-      m.code = self._insert_at_code(pos_code, "pos", m.element)
+      def _put_code(m):
+        pos_code = f"""
+          size_t pos, i;
+          assert(target);
+          pos = {self.upper_bound(m.target, m.element)};
+        """
+        return self._insert_at_code(pos_code, "pos", m.element)
+      m.code = _put_code
 
     # Insertion of an element whose ordering position the caller has already
     # established - moves the source into the array when the element type is
@@ -50,18 +52,20 @@ class Set(metac.flat_sets.Set, metac.multiset.Multiset):
     with self.method("int", "plant", {"target": inout(self), "element": inout(self.element)}, hidden=True, visibility="internal",
       constraint=lambda: self.element.copyable or self.element.moveable, brief="Plant the element at the upper bound position (internal)") as m:
       m.references.add(self.upper_bound)
-      pos_code = f"""
-        size_t pos, i;
-        assert(target);
-        pos = {self.upper_bound(m.target, m.element)};
-      """
-      if self.element.moveable:
-        m.code = self._move_at_code(pos_code, "pos", m.element)
-      else:
-        m.code = self._insert_at_code(pos_code, "pos", m.element)
+      def _plant_code(m):
+        pos_code = f"""
+          size_t pos, i;
+          assert(target);
+          pos = {self.upper_bound(m.target, m.element)};
+        """
+        if self.element.moveable:
+          return self._move_at_code(pos_code, "pos", m.element)
+        return self._insert_at_code(pos_code, "pos", m.element)
+      m.code = _plant_code
 
     with self.emplace as m:
       m.brief = "Construct element in place in the multiset"
+      m.constraint = lambda: self.element.emplaceable and self.element.comparable and (self.element.moveable or self.element.copyable)
       m.description = """
         Constructs the element in place with the forwarded parameters and inserts it into the
         multiset at the upper bound position, keeping equal elements in FIFO order.
@@ -96,23 +100,26 @@ class Set(metac.flat_sets.Set, metac.multiset.Multiset):
     with self.wipe as m:
       m.references.add(self.lower_bound)
       m.references.add(self.upper_bound)
-      destroy_wipe_range = f"""
-        for(i = low; i < high; ++i) {{
-          {self.element.destroy(self.element.variable("target->elements[i]"))};
-        }}
-      """ if self.element.destructible else ""
-      m.code = f"""
-        size_t low, high, count, i;
-        assert(target);
-        low = {self.lower_bound(m.target, m.element)};
-        high = {self.upper_bound(m.target, m.element)};
-        count = high - low;
-        if(count > 0) {{
-          {destroy_wipe_range}
-          for(i = high; i < target->size; ++i) {{
-            {self.element.move(self.element.variable("target->elements[low + (i - high)]"), self.element.variable("target->elements[i]"))};
+      m.constraint = lambda: self.element.comparable and (self.element.moveable or self.element.copyable)
+      def _wipe_code(m):
+        destroy_wipe_range = f"""
+          for(i = low; i < high; ++i) {{
+            {self.element.destroy(self.element.variable("target->elements[i]"))};
           }}
-          target->size -= count;
-        }}
-        return count;
-      """
+        """ if self.element.destructible else ""
+        return f"""
+          size_t low, high, count, i;
+          assert(target);
+          low = {self.lower_bound(m.target, m.element)};
+          high = {self.upper_bound(m.target, m.element)};
+          count = high - low;
+          if(count > 0) {{
+            {destroy_wipe_range}
+            for(i = high; i < target->size; ++i) {{
+              {self._migrate_element("target->elements[low + (i - high)]", "target->elements[i]")}
+            }}
+            target->size -= count;
+          }}
+          return count;
+        """
+      m.code = _wipe_code

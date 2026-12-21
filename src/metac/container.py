@@ -32,14 +32,14 @@ class _Range(_StructRenderer, Range):
     super().__setup__()
     
     with self.copy as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(source);
         *target = *source;
       """
 
     with self.move as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(source);
         *target = *source;
@@ -82,25 +82,31 @@ class Container(Parametrizable, Composite):
         @return the number of elements held by the container
       """)
     
-    self.method(self.element.view_type, ("find", "view"), {"target": self, "element": self.element}, constraint=lambda: self.element.comparable, brief="Find element and return constant view",
+    self.method(self.element.view_type, ("find", "view"), {"target": self, "element": self.element}, constraint=lambda: self.element.comparable, brief="Find element (value) and return constant view",
       description="""
-        Finds the element in the container per the container lookup mechanics and returns
-        a constant view pointing to it, or NULL if the element is not found.
+        Finds the element (value, not index/key) in the container per the container lookup
+        mechanics and returns a constant view pointing to it, or NULL if not found.
+
+        On indexed containers (sequences and maps) this searches stored values, not indices
+        or keys — use `view` to look up by index/key.
 
         @param[in] target the container to search
-        @param[in] element the element to look for
+        @param[in] element the element (value) to look for
         @return constant view of the found element, or NULL if not found
       """)
 
-    with self.method("int", "contains", {"target": self, "element": self.element}, constraint=lambda: self.element.comparable, references=(self.find_view,), brief="Check if the container holds the element",
+    with self.method("int", "contains", {"target": self, "element": self.element}, constraint=lambda: self.element.comparable, references=(self.find_view,), brief="Check if the container holds the element (value)",
       description="""
-        Looks the element up per the container lookup mechanics without modifying the
-        container. The cost matches the underlying implementation: expected O(1) for
-        hash-based containers, expected O(log n) for tree-based containers, and O(n)
-        for linear containers.
+        Looks the element (value, not index/key) up per `find_view` without modifying the
+        container. The cost matches `find_view`: expected O(1) for hash-based sets, expected
+        O(log n) for tree-based sets, and O(n) linear scan for sequences and maps/multimaps
+        (whose keys are indices, not elements).
+
+        On indexed containers (sequences and maps), use `indexed` to test for index/key
+        membership.
 
         @param[in] target the container to search
-        @param[in] element the element to look for
+        @param[in] element the element (value) to look for
         @return non-zero if the container holds an element equal to the given one
       """) as m:
       m.inline_code = lambda m: f"""
@@ -121,7 +127,7 @@ class Container(Parametrizable, Composite):
     return self.element.comparable
 
 
-_ceil_power2 = Code(dependencies=(std.size_t, _linkage_code), definitions="""
+_ceil_power2 = Code(dependencies=(std.size_t, std.stdint_h, _linkage_code), definitions="""
   METAC_EXTERN
   size_t _metac_ceil_power2(size_t value);
 """, implementation="""
@@ -133,7 +139,11 @@ _ceil_power2 = Code(dependencies=(std.size_t, _linkage_code), definitions="""
     value |= value >> 4;
     value |= value >> 8;
     value |= value >> 16;
-    if(sizeof(size_t) >= 8) value |= value >> 32;
+    /* A preprocessor conditional rather than a runtime test: the 32-bit
+       targets reject the shift by the full word width outright */
+    #if SIZE_MAX > 0xFFFFFFFFu
+      value |= value >> 32;
+    #endif
     return ++value;
   }
 """)

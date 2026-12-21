@@ -178,11 +178,19 @@ def emit_value(ctx):
       body.append(f"TEST_FALSE({ctx.call('equal', ctx.t, ctx.t2)});")
     ctx.value_unit("copy(): replicate contents", "\n".join(body), nlocs=3, raw=True)
 
+    self_copy = [ctx.fill(0), ctx.fill(1), f"{T.copy(ctx.t, ctx.t)};",
+                 f"TEST_EQUAL({ctx.call('size', ctx.t)}, 2);"]
+    ctx.value_unit("copy(): self-copy is a no-op", "\n".join(self_copy), nlocs=2)
+
   if can_fill and active(T, "move"):
     body = [ctx.fill(0), ctx.fill(1), f"{T.move(ctx.t2, ctx.t)};",
             f"TEST_TRUE({ctx.call('empty', ctx.t)});",
             f"TEST_EQUAL({ctx.call('size', ctx.t2)}, 2);"]
     ctx.value_unit("move(): transfer ownership leaving empty source", "\n".join(body), nlocs=2, raw=True)
+
+    self_move = [ctx.fill(0), ctx.fill(1), f"{T.move(ctx.t, ctx.t)};",
+                 f"TEST_EQUAL({ctx.call('size', ctx.t)}, 2);"]
+    ctx.value_unit("move(): self-move is a no-op", "\n".join(self_move), nlocs=2)
 
   if can_fill and active(T, "swap") and active(T, "size"):
     body = [ctx.fill(0), ctx.fill(1), f"{T.swap(ctx.t, ctx.t2)};",

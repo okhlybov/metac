@@ -35,58 +35,58 @@ class Queue(_StructRenderer, Sequential, Insertable):
     _right = self._deque.variable("right->deque")
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._deque.empty(_target)};
       """
 
     with self.size as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._deque.size(_target)};
       """
 
     with self.create as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._deque.create(_target)};
       """
 
     with self.destroy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._deque.destroy(_target)};
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
         {self._deque.copy(_target, _source)};
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
         {self._deque.move(_target, _source)};
       """
 
     with self.equal as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(left);
         assert(right);
         return {self._deque.equal(_left, _right)};
       """
 
     with self.hash as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._deque.hash(_target)};
       """
 
     with self.find_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._deque.find_view(_target, m.element)};
       """
@@ -99,7 +99,7 @@ class Queue(_StructRenderer, Sequential, Insertable):
         @param[in,out] target the queue to add to
         @param[in] element the element to add to the back
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._deque.push_back(_target, m.element)};
       """
@@ -112,7 +112,7 @@ class Queue(_StructRenderer, Sequential, Insertable):
         @param[in,out] target the queue to add to
       """) as m:
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._deque.emplace_back(_target, *create_args)};
       """
@@ -125,7 +125,7 @@ class Queue(_StructRenderer, Sequential, Insertable):
         @param[in,out] target the queue to remove from - must not be empty
         @return the removed front element
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._deque.pop_front(_target)};
       """
@@ -138,7 +138,7 @@ class Queue(_StructRenderer, Sequential, Insertable):
         @param[in] target the queue to read - must not be empty
         @return the element at the front without removing it
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._deque.front(_target)};
       """
@@ -151,13 +151,13 @@ class Queue(_StructRenderer, Sequential, Insertable):
         @param[in] target the queue to read - must not be empty
         @return the element at the back without removing it
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._deque.back(_target)};
       """
 
     with self.put as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self.enqueue(m.target, m.element)};
         return 1;
@@ -214,7 +214,7 @@ class Range(_Range, Forward):
         @return the range covering the whole queue
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.front = iterable->deque.front;
@@ -223,7 +223,7 @@ class Range(_Range, Forward):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return !target->front || !target->back || target->front == target->back->next;
       """
@@ -232,7 +232,7 @@ class Range(_Range, Forward):
 
     with self.front as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -241,14 +241,14 @@ class Range(_Range, Forward):
       """
 
     with self.front_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {front_element.bind(m.result)};
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         target->front = target->front->next;

@@ -56,7 +56,7 @@ class _Reference(Indirection, Composite):
         @param[in,out] right the second reference
       """)
     with self.swap as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {self} temp;
         temp = *left;
         *left = *right;
@@ -100,7 +100,7 @@ class Raw(_AliasRenderer, _Reference):
     
     with self.new as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         {result} = {self.memory.allocate(self.type)};
         {self.type.create(result, *m.arguments)};
@@ -108,7 +108,7 @@ class Raw(_AliasRenderer, _Reference):
       """
       
     with self.share as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(source);
         return ({self}){m.source};
       """
@@ -116,7 +116,7 @@ class Raw(_AliasRenderer, _Reference):
     with self.free as m:
       # Raw bears no layout of its own: new() allocates the referenced type
       # directly, so free() releases exactly that allocation
-      m.code = f"""
+      m.code = lambda m: f"""
         if({m.target}) {{
           {self.type.destroy(m.target) if self.type.destructible else str()};
           {self.memory.free(f"(void*){m.target}")};
@@ -185,7 +185,7 @@ class Counted(_StructRenderer, _Reference):
     
     with self.new as m:
       value = self.type.variable("storage->value")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {self._layout}* storage;
         storage = {self.memory.allocate(f"sizeof({self._layout})", cast=self._layout)};
         {self.type.create(value, *m.arguments)};
@@ -194,14 +194,14 @@ class Counted(_StructRenderer, _Reference):
       """
       
     with self.share as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(source);
         ++(({self._layout}*){m.source})->count;
         return ({self}){m.source};
       """
       
     with self.free as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         if({m.target}) {{
           if(--(({self._layout}*){m.target})->count == 0) {{
             {self.type.destroy(m.target) if self.type.destructible else str()};

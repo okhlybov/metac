@@ -34,58 +34,58 @@ class Stack(_StructRenderer, Sequential, Insertable):
     _right = self._list.variable("right->list")
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._list.empty(_target)};
       """
 
     with self.size as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._list.size(_target)};
       """
 
     with self.create as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._list.create(_target)};
       """
 
     with self.destroy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._list.destroy(_target)};
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
         {self._list.copy(_target, _source)};
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
         {self._list.move(_target, _source)};
       """
 
     with self.equal as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(left);
         assert(right);
         return {self._list.equal(_left, _right)};
       """
 
     with self.find_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._list.find_view(_target, m.element)};
       """
 
     with self.hash as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._list.hash(_target)};
       """
@@ -98,7 +98,7 @@ class Stack(_StructRenderer, Sequential, Insertable):
         @param[in,out] target the stack to add to
         @param[in] element the element to push onto the top
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._list.push_front(_target, m.element)};
       """
@@ -112,7 +112,7 @@ class Stack(_StructRenderer, Sequential, Insertable):
         @param[in,out] target the stack to add to
       """) as m:
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._list.emplace_front(_target, *create_args)};
       """
@@ -125,7 +125,7 @@ class Stack(_StructRenderer, Sequential, Insertable):
         @param[in,out] target the stack to remove from - must not be empty
         @return the removed top element
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._list.pop_front(_target)};
       """
@@ -138,13 +138,13 @@ class Stack(_StructRenderer, Sequential, Insertable):
         @param[in] target the stack to read - must not be empty
         @return the element at the top without removing it
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._list.front(_target)};
       """
 
     with self.put as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self.push(m.target, m.element)};
         return 1;
@@ -200,7 +200,7 @@ class Range(_Range, Forward):
         @return the range covering the whole stack
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.node = iterable->list.front;
@@ -208,7 +208,7 @@ class Range(_Range, Forward):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return !target->node;
       """
@@ -217,7 +217,7 @@ class Range(_Range, Forward):
 
     with self.front as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -226,14 +226,14 @@ class Range(_Range, Forward):
       """
 
     with self.front_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {node_element.bind(m.result)};
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         target->node = target->node->next;

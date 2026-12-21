@@ -206,7 +206,7 @@ x_opt = Type(opt)
 
 ot = opt.variable("ot")
 ot2 = opt.variable("ot2")
-_ot2_destroy = f"{_ot2_destroy}" if opt.destructible else ""
+_ot2_destroy = f"{opt.destroy(ot2)};" if opt.destructible else ""
 x_opt.setup(f"""
   {ot.definition};
   {opt.create(ot)};
@@ -913,6 +913,16 @@ x_sarr.unit(f"{sarr.set}(): self-assignment with view", f"""
   {sarr.set(sat, 1, s("hello"))};
   {sarr.set(sat, 1, sarr.view(sat, 1))};
   TEST_EQUAL_CHARS({sarr.view(sat, 1)}, "hello");
+""")
+
+x_sarr.unit(f"{sarr.fill}(): aliased fill with own view", f"""
+  {sarr.set(sat, 0, s("alpha"))};
+  {sarr.set(sat, 1, s("beta"))};
+  {sarr.set(sat, 2, s("gamma"))};
+  {sarr.fill(sat, sarr.view(sat, 0))};
+  TEST_EQUAL_CHARS({sarr.view(sat, 0)}, "alpha");
+  TEST_EQUAL_CHARS({sarr.view(sat, 1)}, "alpha");
+  TEST_EQUAL_CHARS({sarr.view(sat, 2)}, "alpha");
 """)
 
 

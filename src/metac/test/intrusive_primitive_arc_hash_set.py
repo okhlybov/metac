@@ -1,19 +1,22 @@
 from metac.test import *
 from metac.intrusive_hash_set import Set
-from metac.test.primitive_arc import type
+from metac.test.primitive_arc import type as etype
 
+# The sentinel spellings are evaluated when the set renders - by which time the
+# module-level `type` below is the set itself, so they name the element type
+# through their own binding
 states = {
   "empty": (
-    lambda element: f"{element} == ({type})(size_t)2 /* empty? */",
-    lambda element: f"{element} = ({type})(size_t)2 /* empty! */",
+    lambda element: f"{element} == ({etype})(size_t)2 /* empty? */",
+    lambda element: f"{element} = ({etype})(size_t)2 /* empty! */",
   ),
   "deleted": (
-    lambda element: f"{element} == ({type})(size_t)1 /* deleted? */",
-    lambda element: f"{element} = ({type})(size_t)1 /* deleted! */",
+    lambda element: f"{element} == ({etype})(size_t)1 /* deleted? */",
+    lambda element: f"{element} = ({etype})(size_t)1 /* deleted! */",
   ),
 }
 
-x = Type(type := Set("intrusive_primitive_arc_hash_set", type, states))
+x = Type(type := Set("intrusive_primitive_arc_hash_set", etype, states))
 
 t = type.variable("t")
 t1 = type.variable("t1")

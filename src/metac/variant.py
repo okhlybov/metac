@@ -30,7 +30,7 @@ class Variant(_StructRenderer, Composite):
 
     with self.create as m:
       target = f"({m.target.bind(self)})"
-      m.inline_code = f"{target}.tag = -1;"
+      m.inline_code = lambda m, target=target: f"{target}.tag = -1;"
 
     with self.destroy as m:
       target = f"({m.target.bind(self)})"
@@ -55,7 +55,7 @@ class Variant(_StructRenderer, Composite):
       def _copy(m):
         target = f"({m.target.bind(self)})"
         source = f"({m.source.bind(self)})"
-        code = [f"assert({m.target});", f"assert({m.source});", f"{target}.tag = {source}.tag;", f"switch({source}.tag) {{"]
+        code = [f"assert({m.target});", f"assert({m.source});", f"if({m.target} == {m.source}) return;", f"{target}.tag = {source}.tag;", f"switch({source}.tag) {{"]
         for index, (name, type) in enumerate(self.alternatives.items()):
           t = type.variable(f"{target}.value.{name}")
           s = type.variable(f"{source}.value.{name}")
@@ -69,7 +69,7 @@ class Variant(_StructRenderer, Composite):
         # Built lazily: the alternatives of the non movable variants have their moves inactive
         target = f"({m.target.bind(self)})"
         source = f"({m.source.bind(self)})"
-        code = [f"assert({m.target});", f"assert({m.source});", f"{target}.tag = {source}.tag;", f"switch({source}.tag) {{"]
+        code = [f"assert({m.target});", f"assert({m.source});", f"if({m.target} == {m.source}) return;", f"{target}.tag = {source}.tag;", f"switch({source}.tag) {{"]
         for index, (name, type) in enumerate(self.alternatives.items()):
           t = type.variable(f"{target}.value.{name}")
           s = type.variable(f"{source}.value.{name}")
@@ -104,7 +104,7 @@ class Variant(_StructRenderer, Composite):
         @return non-zero if the variant holds no value
       """) as m:
       target = f"({m.target.bind(self)})"
-      m.inline_code = f"return {target}.tag == -1;"
+      m.inline_code = lambda m: f"return {target}.tag == -1;"
 
     for index, (name, type) in enumerate(self.alternatives.items()):
       self._add_predicate(name, index)
@@ -123,7 +123,7 @@ class Variant(_StructRenderer, Composite):
         @return non-zero if the variant currently holds the {name} alternative
       """) as m:
       target = f"({m.target.bind(self)})"
-      m.inline_code = f"return {target}.tag == {index};"
+      m.inline_code = lambda m: f"return {target}.tag == {index};"
 
   def _add_reader(self, type, name, index):
     with self.method(type, name, {"target": self}, attribute=("get", name), visibility=self.visibility, constraint=lambda: type.copyable, brief=f"Get the {name} value",
@@ -137,7 +137,7 @@ class Variant(_StructRenderer, Composite):
       """) as m:
       result = m.result.variable("result")
       target = f"({m.target.bind(self)})"
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert({target}.tag == {index});
         {type.copy(result, type.variable(f"{target}.value.{name}"))};
@@ -155,7 +155,7 @@ class Variant(_StructRenderer, Composite):
         @return a constant view of the value held as the {name} alternative, valid while the variant keeps that alternative
       """) as m:
       target = f"({m.target.bind(self)})"
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert({target}.tag == {index});
         return {type.variable(f"{target}.value.{name}").bind(m.result)};
       """
@@ -180,7 +180,7 @@ class Variant(_StructRenderer, Composite):
       guard = f"""
         if({target}.tag == {index} && {alias_check(type, f"{target}.value.{name}", "value", equal=True)}) return;
       """ if self_aliasing else ""
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {guard}
         {self._destroy_active(target)};
         {target}.tag = {index};

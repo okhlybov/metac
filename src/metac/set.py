@@ -340,3 +340,65 @@ class Set(Traversable, Insertable):
       """
 
     # TODO pop, ...
+
+
+# Mixin providing the value protocol (copy/move/equal/compare) for pointer-rooted tree sets
+# whose struct carries `root` and `size` fields.
+class _Treelike:
+
+  def __setup__(self):
+    super().__setup__()
+    range = self.range
+    r = range.variable("r")
+
+    with self.copy as m:
+      m.code = lambda m: f"""
+        {r.definition};
+        assert(target);
+        assert(source);
+        if(target == source) return;
+        {self.create(m.target)};
+        for({r} = {range.new(m.source)}; !{range.empty(r)}; {range.move_front(r)}) {{
+          {self.put(m.target, range.front_view(r))};
+        }}
+      """
+
+    with self.move as m:
+      m.code = lambda m: f"""
+        assert(target);
+        assert(source);
+        if(target == source) return;
+        target->root = source->root;
+        target->size = source->size;
+        {self.create(m.source)};
+      """
+
+    with self.equal as m:
+      m.code = lambda m: f"""
+        {r.definition};
+        assert(left);
+        assert(right);
+        if({self.size(m.left)} == {self.size(m.right)}) {{
+          for({r} = {range.new(m.left)}; !{range.empty(r)}; {range.move_front(r)}) {{
+            if(!{self.contains(m.right, range.front_view(r))}) return 0;
+          }}
+          return 1;
+        }} else return 0;
+      """
+
+    rl = range.variable("left_r")
+    rr = range.variable("right_r")
+
+    with self.compare as m:
+      m.code = lambda m: f"""
+        {rl.definition};
+        {rr.definition};
+        int order;
+        assert(left);
+        assert(right);
+        for({rl} = {range.new(m.left)}, {rr} = {range.new(m.right)}; !{range.empty(rl)} && !{range.empty(rr)}; {range.move_front(rl)}, {range.move_front(rr)}) {{
+          order = {self.element.compare(range.front_view(rl), range.front_view(rr))};
+          if(order) return order;
+        }}
+        return {range.empty(rl)} ? ({range.empty(rr)} ? 0 : -1) : +1;
+      """

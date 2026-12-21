@@ -21,6 +21,52 @@ def make_template_reader(package=None, directory="template"):
 
 
 #
+def python_paths():
+  import metac
+  metac_dir = pathlib.Path(metac.__file__).resolve().parent.parent.as_posix()
+
+  paths = [metac_dir]
+  if os.environ.get("PYTHONPATH"):
+    for p in os.environ["PYTHONPATH"].split(os.pathsep):
+      if p:
+        p_str = pathlib.Path(p).resolve().as_posix()
+        if p_str not in paths:
+          paths.append(p_str)
+  return paths
+
+
+#
+def site_config(cmake=False):
+  lines = ["# Site-local MetaC configuration - DO NOT COMMIT\n"]
+
+  import shutil
+  python_cmd = shutil.which("python3") or shutil.which("python")
+  cmd_path = pathlib.Path(python_cmd) if python_cmd else None
+  sys_path = pathlib.Path(sys.executable)
+  is_on_path = bool(
+    cmd_path
+    and cmd_path.resolve() == sys_path.resolve()
+    and cmd_path.parent == sys_path.parent
+  )
+  if not is_on_path:
+    python_exe = sys_path.as_posix()
+    if cmake:
+      lines.append(f'set(Python_EXECUTABLE "{python_exe}" CACHE FILEPATH "Python interpreter for MetaC" FORCE)\n')
+    else:
+      lines.append(f'PYTHON = "{python_exe}"\n')
+
+  paths = python_paths()
+  sep = ";" if sys.platform == "win32" else ":"
+  pythonpath_str = sep.join(paths)
+  if cmake:
+    lines.append(f'set(METAC_PYTHONPATH "{pythonpath_str}" CACHE STRING "Python path for MetaC generator")\n')
+  else:
+    lines.append(f'METAC_PYTHONPATH = "{pythonpath_str}"\n')
+
+  return "".join(lines)
+
+
+#
 class Scaffolder:
 
   IGNORE_FILE = ".metacignore"

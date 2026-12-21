@@ -94,75 +94,78 @@ class String(_AliasRenderer, Indirection, Assignable, Sequential):
 
         @param[in,out] target the string to release - reset to the empty string
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         if(target != _metac_empty_string) free(target);
       """
     
     with self.set as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
+        assert(index < strlen(target));
         target[index] = element;
       """
       
     with self.get as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target[index];
       """
 
     with self.view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return &target[index];
       """
 
     with self.indexed as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
       assert(target);
         return index < {self.size(m.target)};
       """
       
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return strlen(target);
       """
       
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return !strlen(target);
       """
       
     with self.find_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return strchr(target, element);
       """
       
     with self.method_from("equal") as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(left);
         assert(right);
         return strcmp(left, right) == 0;
       """
 
     with self.method_from("compare") as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(left);
         assert(right);
         return strcmp(left, right);
       """
       
     with self.method_from("hash") as m:
+      # The unsigned character keeps the shift and the widening of the bytes above
+      # 0x7F well defined - a signed char shifted left is undefined behavior
       m.code = """
         /* the djb2a algorithm */
-        char c;
+        unsigned char c;
         size_t hash = 5381;
         assert(target);
-        while((c = *target++)) {
-          c ^= (c << 5);
+        while((c = (unsigned char)*target++)) {
+          c ^= (unsigned char)(c << 5);
           hash = ((hash << 5) + hash) + c;
         }
         return hash;
@@ -324,7 +327,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->front >= target->back;
       """
@@ -344,7 +347,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         ++target->front;
@@ -365,7 +368,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_back as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->back;
@@ -384,7 +387,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(target->back >= target->front);
         return target->back - target->front;

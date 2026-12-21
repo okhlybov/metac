@@ -38,7 +38,7 @@ class Map(Mapping, Ordered):
 
   @property
   def orderable(self):
-    return True
+    return self._set.orderable and self.element.orderable
 
   def __setup__(self):
     super().__setup__()
@@ -59,7 +59,7 @@ class Map(Mapping, Ordered):
     _target = self._set.variable("target->set")
 
     with self.view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {n.definition};
         int order;
         size_t low, high, mid;
@@ -82,7 +82,7 @@ class Map(Mapping, Ordered):
       """
 
     with self.set as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {n.definition};
         {_entry.definition};
         int order;
@@ -122,7 +122,7 @@ class Map(Mapping, Ordered):
 
     with self.emplace as m:
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
-      m.code = f"""
+      m.code = lambda m: f"""
         {n.definition};
         {_entry.definition};
         int order;

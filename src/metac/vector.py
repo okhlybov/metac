@@ -51,6 +51,10 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
   def _target_size(self, target):
     return f"{target}->size"
 
+  @property
+  def moveable(self):
+    return self.inline_capacity == 0 or self.element.moveable or self.element.copyable
+
   def __setup__(self):
     super().__setup__()
     
@@ -70,19 +74,19 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
     target_i = self.element.variable(f"{data}[index]")
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
     
     with self.indexed as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return index < target->size;
       """
     
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
@@ -94,7 +98,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in] target the vector to query
         @return the current capacity
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->capacity;
       """
@@ -107,14 +111,14 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in,out] target the vector to query
         @return pointer to the first element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {data};
       """
     
     with self.method(None, "allocate", {"target": out(self), "capacity": self.index}, visibility="private", brief="Allocate the element storage with given capacity (private)") as m:
       if self.inline_capacity > 0:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           if({m.capacity} > {self.inline_capacity}) {{
             target->storage.heap_elements = {self.memory.allocate(self.element, m.capacity)};
@@ -125,7 +129,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
           target->size = {m.capacity};
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           if({m.capacity} > 0) {{
             target->elements = {self.memory.allocate(self.element, m.capacity)};
@@ -149,7 +153,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """) as m:
       if self.element.zero_initializable:
         if self.inline_capacity > 0:
-          m.code = f"""
+          m.code = lambda m: f"""
             assert(target);
             if({m.size} > {self.inline_capacity}) {{
               target->storage.heap_elements = {self.memory.allocate(self.element, m.size, zero=True)};
@@ -161,7 +165,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
             target->size = {m.size};
           """
         else:
-          m.code = f"""
+          m.code = lambda m: f"""
             assert(target);
             if({m.size} > 0) {{
               target->elements = {self.memory.allocate(self.element, m.size, zero=True)};
@@ -173,7 +177,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
             target->size = {m.size};
           """
       elif self.element.default_constructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           {self.index} index;
           assert(target);
           {self.allocate(*m.arguments)};
@@ -182,7 +186,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
 
     with self.get as m:
       result = m.result.variable("result")
-      m.inline_code = lambda m: f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert({self.indexed(m.target, m.index)});
@@ -194,7 +198,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
     # Normally Pointer type should be responsible for handling the per-indirection constness flags
     
     with self.view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert({self.indexed(m.target, m.index)});
         return {target_i.bind(m.result)};
@@ -359,7 +363,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """) as m:
       result = m.result.variable("result")
       last_i = self.element.variable(f"{data}[target->size]")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -369,7 +373,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """
 
     with self.put as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self.push(m.target, m.element)};
         return 1;
@@ -462,7 +466,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
 
     with self.create as m:
       if self.inline_capacity > 0:
-        m.inline_code = f"""
+        m.inline_code = lambda m: f"""
           assert(target);
           target->size = 0;
           target->capacity = {self.inline_capacity};
@@ -482,7 +486,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
           for(index = 0; index < target->size; ++index) {self.element.destroy(target_i)};
         }}
       """ if self.element.destructible else ""
-      m.code = f"""
+      m.code = lambda m: f"""
         {destroy_decl}
         assert(target);
         {destroy_loop}
@@ -494,34 +498,40 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         {self.index} index;
         assert(target);
         assert(source);
+        if(target == source) return;
         {self.allocate(m.target, "source->size")};
         for(index = 0; index < target->size; ++index) {self.element.copy(target_i, source_i)};
       """
 
     with self.move as m:
       if self.inline_capacity > 0:
-        m.code = f"""
-          {self.index} index;
-          assert(target);
-          assert(source);
-          if(source->capacity > {self.inline_capacity}) {{
-            target->storage.heap_elements = source->storage.heap_elements;
-            target->size = source->size;
-            target->capacity = source->capacity;
-            {self.create(m.source)};
-          }} else {{
-            target->size = source->size;
-            target->capacity = {self.inline_capacity};
-            for(index = 0; index < source->size; ++index) {{
-              {self.element.move(target_i, source_i)};
+        def _move_inline(m):
+          migrate = self._migrate_element(f"{data}[index]", source_i)
+          return f"""
+            {self.index} index;
+            assert(target);
+            assert(source);
+            if(target == source) return;
+            if(source->capacity > {self.inline_capacity}) {{
+              target->storage.heap_elements = source->storage.heap_elements;
+              target->size = source->size;
+              target->capacity = source->capacity;
+              {self.create(m.source)};
+            }} else {{
+              target->size = source->size;
+              target->capacity = {self.inline_capacity};
+              for(index = 0; index < source->size; ++index) {{
+                {migrate}
+              }}
+              {self.create(m.source)};
             }}
-            {self.create(m.source)};
-          }}
-        """
+          """
+        m.code = _move_inline
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           assert(source);
+          if(target == source) return;
           target->elements = source->elements;
           target->size = source->size;
           target->capacity = source->capacity;
@@ -580,7 +590,7 @@ class Range(_Range, DirectAccess):
         @return the range covering the whole vector
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -590,7 +600,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->front >= target->back;
       """
@@ -610,7 +620,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         ++target->front;
@@ -631,7 +641,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_back as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->back;
@@ -652,7 +662,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(target->back >= target->front);
         return target->back - target->front;

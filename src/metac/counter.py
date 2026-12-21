@@ -14,7 +14,7 @@ class Counter(_StructRenderer, Multiset):
 
   @enforced
   def __init__(self, name: str, element: Coerce[Comparable], backend: Mapping = FlatMap, *args, algebraic_operations=True, dependencies=(), **kwargs):
-    super().__init__(name, element, *args, algebraic_operations=algebraic_operations, dependencies=(*dependencies, std.string_h), **kwargs)
+    super().__init__(name, element, *args, algebraic_operations=algebraic_operations, dependencies=(*dependencies, std.string_h, std.stdint_h), **kwargs)
     self._map = backend(
       self._decorate_component("map", abbreviate=True),
       std.size_t,
@@ -87,37 +87,39 @@ class Counter(_StructRenderer, Multiset):
     _right = self._map.variable("right->map")
 
     with self.create as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._map.create(_target)};
         target->total_size = 0;
       """
 
     with self.destroy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._map.destroy(_target)};
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         {self._map.copy(_target, _source)};
         target->total_size = source->total_size;
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         {self._map.move(_target, _source)};
         target->total_size = source->total_size;
         source->total_size = 0;
       """
 
     with self.swap as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t tmp_size;
         assert(left);
         assert(right);
@@ -128,7 +130,7 @@ class Counter(_StructRenderer, Multiset):
       """
 
     with self.equal as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(left);
         assert(right);
         if(left->total_size != right->total_size) return 0;
@@ -137,26 +139,26 @@ class Counter(_StructRenderer, Multiset):
 
     if self.orderable:
       with self.compare as m:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(left);
           assert(right);
           return {self._map.compare(_left, _right)};
         """
 
     with self.hash as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._map.hash(_target)};
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return target->total_size == 0;
       """
 
     with self.size as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return target->total_size;
       """
@@ -168,7 +170,7 @@ class Counter(_StructRenderer, Multiset):
         @param[in] target the counter to measure
         @return the total element count
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return target->total_size;
       """
@@ -180,7 +182,7 @@ class Counter(_StructRenderer, Multiset):
         @param[in] target the counter to measure
         @return the count of distinct elements
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._map.size(_target)};
       """
@@ -191,7 +193,7 @@ class Counter(_StructRenderer, Multiset):
 
         @param[in,out] target the counter to clear
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._map.destroy(_target)};
         {self._map.create(_target)};
@@ -199,7 +201,7 @@ class Counter(_StructRenderer, Multiset):
       """
 
     with self.count as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         const size_t* v;
         assert(target);
         v = (const size_t*){self._map.view(_target, m.element)};
@@ -207,7 +209,7 @@ class Counter(_StructRenderer, Multiset):
       """
 
     with self.contains as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.count(m.target, m.element)} > 0;
       """
@@ -221,12 +223,14 @@ class Counter(_StructRenderer, Multiset):
         @param[in] element the element to add
         @param[in] count the multiplicity to add
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         const size_t* v;
         assert(target);
         if(count == 0) return;
+        assert(count <= SIZE_MAX - target->total_size);
         v = (const size_t*){self._map.view(_target, m.element)};
         if(v) {{
+          assert(count <= SIZE_MAX - *v);
           {self._map.set(_target, m.element, "*v + count")};
         }} else {{
           {self._map.set(_target, m.element, "count")};
@@ -244,7 +248,7 @@ class Counter(_StructRenderer, Multiset):
         @param[in] count the maximum multiplicity to remove
         @return the number of occurrences actually removed
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         const size_t* v;
         size_t old_count, removed;
         assert(target);
@@ -278,7 +282,7 @@ class Counter(_StructRenderer, Multiset):
       """
 
     with self.put as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self.add(m.target, m.element, 1)};
         return 1;
@@ -300,7 +304,7 @@ class Counter(_StructRenderer, Multiset):
       m.code = _emplace_code
 
     with self.remove as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         const size_t* v;
         size_t old_count;
         assert(target);
@@ -317,7 +321,7 @@ class Counter(_StructRenderer, Multiset):
       """
 
     with self.wipe as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         const size_t* v;
         size_t old_count;
         assert(target);
@@ -408,7 +412,7 @@ class Counter(_StructRenderer, Multiset):
 
     with self.apply_intersection as m:
       temp = self.variable("temp")
-      m.code = lambda m: f"""
+      m.code = lambda m, temp=temp: f"""
         size_t removed = 0;
         {self.name} {temp};
         {dr.definition};
@@ -649,7 +653,7 @@ class Range(_Range, Forward):
       """) as m:
       result = m.result.variable("result")
       _result_range = self._map_range.variable("result.range")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.range = {self._map_range.new(f"&{m.iterable}->map")};
@@ -669,13 +673,13 @@ class Range(_Range, Forward):
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return target->remaining == 0;
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(target->remaining > 0);
         target->remaining--;
@@ -691,7 +695,7 @@ class Range(_Range, Forward):
       """
 
     with self.front_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(target->remaining > 0);
         if(target->is_single) return target->single_view;
@@ -700,7 +704,7 @@ class Range(_Range, Forward):
 
     with self.front as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(target->remaining > 0);
         if(target->is_single) {{
@@ -718,7 +722,7 @@ class Range(_Range, Forward):
         @param[in] target the range to read
         @return the multiplicity count
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(target->remaining > 0);
         if(target->is_single) return target->single_count;
@@ -773,7 +777,7 @@ class DistinctRange(_Range, Forward):
       """) as m:
       result = m.result.variable("result")
       _result_range = self._map_range.variable("result.range")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         assert(iterable);
         result.range = {self._map_range.new(f"&{m.iterable}->map")};
@@ -785,13 +789,13 @@ class DistinctRange(_Range, Forward):
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._map_range.empty(_range)};
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._map_range.move_front(_range)};
         while(!{self._map_range.empty(_range)} && *{self._map_range.front_view(_range)} == 0) {{
@@ -800,13 +804,13 @@ class DistinctRange(_Range, Forward):
       """
 
     with self.front_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._map_range.index_front_view(_range)};
       """
 
     with self.front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._map_range.index_front(_range)};
       """
@@ -818,7 +822,7 @@ class DistinctRange(_Range, Forward):
         @param[in] target the range to read
         @return the multiplicity count
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return *{self._map_range.front_view(_range)};
       """

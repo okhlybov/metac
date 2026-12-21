@@ -38,26 +38,26 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     source_element = self.element.variable("source_n->element")
     target_element = self.element.variable("n->element")
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->buckets = NULL;
         target->capacity = target->size = 0;
       """
 
     with self.method(None, "allocate", {"target": inout(self), "capacity": std.size_t}, hidden=True, visibility="internal", brief="Allocate the hash table with the capacity rounded up to a power of two (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(capacity > 0);
         target->capacity = _metac_ceil_power2(capacity);
@@ -68,7 +68,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     with self.method(None, ("create", "capacity"), {"target": out(self), "capacity": std.size_t}, hidden=True, visibility="internal",
       references=(self.allocate, self.create),
       brief="Create set with given capacity (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if(capacity) {{
           {self.allocate(m.target, m.capacity)};
@@ -88,14 +88,14 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
         @param[out] target the set to construct
         @param[in] size the estimated element count used to preallocate the hash table
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self.create_capacity(m.target, f"(size_t)({m.size}/{self.capacity_threshold})")};
       """
 
     with self.destroy as m:
       _destroy = self.element.destroy(node_element) if self.element.destructible else str()
-      m.code = f"""
+      m.code = lambda m, _destroy=_destroy: f"""
         size_t index;
         {self.node}* n;
         {self.node}* _n;
@@ -113,7 +113,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
 
     with self.method(None, "resize", {"target": inout(self), "new_size": std.size_t}, hidden=True, visibility="internal", brief="Resize hash table (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index, bucket, new_capacity;
         {self._bucket_p} buckets;
         {self.node}* n;
@@ -121,7 +121,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
         assert(target);
         new_capacity = _metac_ceil_power2((size_t)(new_size/{self.capacity_threshold})); /* predict new capacity after size changing respecting the desired capacity threshold */
         if(new_capacity < 8) new_capacity = 8; /* enforce minimum viable capacity */
-        if(new_capacity != target->capacity) {{
+        if(new_capacity > target->capacity) {{
           buckets = {self.memory.allocate(self._node_p, "new_capacity", zero=True)};
           for(index = 0; index < target->capacity; ++index) {{
             for(n = target->buckets[index]; n; n = _n) {{
@@ -138,7 +138,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
 
     with self.find_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t bucket;
         {self.node}* n;
         assert(target);
@@ -151,7 +151,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
 
     with self.put as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t bucket;
         {self.node}* n;
         assert(target);
@@ -173,7 +173,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     with self.method("int", "plant", {"target": inout(self), "element": inout(self.element)}, hidden=True, visibility="internal",
       constraint=lambda: self.element.copyable or self.element.moveable, brief="Plant a verified-absent element into the table (internal)") as m:
       _insert = self.element.move if self.element.moveable else self.element.copy
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t bucket;
         {self.node}* n;
         assert(target);
@@ -217,7 +217,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
 
     with self.remove as m:
       _destroy = self.element.destroy(self.element.variable("n->element")) if self.element.destructible else str()
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t bucket;
         {self.node}* n;
         {self.node}** p;
@@ -238,12 +238,13 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index, bucket;
         {self.node}* source_n;
         {self.node}* n;
         assert(target);
         assert(source);
+        if(target == source) return;
         {self.create_size(m.target, "source->size")};
         for(index = 0; index < source->capacity; ++index) {{
           for(source_n = source->buckets[index]; source_n; source_n = source_n->next) {{
@@ -258,9 +259,10 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         target->buckets = source->buckets;
         target->capacity = source->capacity;
         target->size = source->size;
@@ -271,7 +273,7 @@ class Set(_StructRenderer, metac.set.Set, Hashed):
     r = range.variable("r")
 
     with self.equal as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {r.definition};
         assert(left);
         assert(right);
@@ -325,7 +327,7 @@ class Range(_Range, Forward):
     node_element = self.element.variable("target->node->element")
 
     with self.method(None, "next", {"target": inout(self)}, hidden=True, visibility="internal", brief="Advance the range to the next occupied bucket (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         while(!target->node && target->bucket < target->iterable->capacity) {{
           target->node = target->iterable->buckets[target->bucket];
@@ -344,7 +346,7 @@ class Range(_Range, Forward):
         @return the range covering the whole set in unspecified order
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -355,14 +357,14 @@ class Range(_Range, Forward):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return !target->node;
       """
 
     with self.front as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -371,14 +373,14 @@ class Range(_Range, Forward):
       """
 
     with self.front_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {node_element.bind(self.iterable.element.view_type)};
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         target->node = target->node->next;

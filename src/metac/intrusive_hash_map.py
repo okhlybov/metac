@@ -55,7 +55,7 @@ class Map(Mapping, Hashed):
     slot_index = self.index.variable("target->set.elements[i].index")
 
     with self.view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         /*
           Direct open-addressing lookup without transient entry allocation:
           Hashes the search index directly and probes slots using the index comparator
@@ -86,7 +86,7 @@ class Map(Mapping, Hashed):
       """
 
     with self.set as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         /*
           Direct open-addressing search to replace existing element in-place,
           or insert a new entry into the set if absent.
@@ -124,7 +124,7 @@ class Map(Mapping, Hashed):
 
     with self.emplace as m:
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t i, start;
         {_entry.definition};
         assert(target);

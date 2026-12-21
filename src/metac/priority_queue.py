@@ -39,6 +39,31 @@ class Queue(_StructRenderer, Insertable):
     destroy_source = f"{self.element.destroy(source)};" if self.element.destructible else ""
     return f"{self.element.copy(self.element.variable(destination), source)}; {destroy_source}"
 
+  def _swap_elements(self, left, right):
+    if self.element.swappable:
+      return f"{self.element.swap(left, right)};"
+    temp = self.element.variable("_metac_tmp")
+    destroy_temp = f"{self.element.destroy(temp)};" if self.element.destructible else ""
+    if self.element.moveable:
+      return f"""{{
+        {temp.definition};
+        {self.element.move(temp, left)};
+        {self.element.move(left, right)};
+        {self.element.move(right, temp)};
+        {destroy_temp}
+      }}"""
+    destroy_left = f"{self.element.destroy(left)};" if self.element.destructible else ""
+    destroy_right = f"{self.element.destroy(right)};" if self.element.destructible else ""
+    return f"""{{
+      {temp.definition};
+      {self.element.copy(temp, left)};
+      {destroy_left}
+      {self.element.copy(left, right)};
+      {destroy_right}
+      {self.element.copy(right, temp)};
+      {destroy_temp}
+    }}"""
+
   def __setup__(self):
     super().__setup__()
 
@@ -55,19 +80,19 @@ class Queue(_StructRenderer, Insertable):
     slot_size = self.element.variable("target->elements[target->size]")
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->elements = NULL;
         target->capacity = target->size = 0;
@@ -81,7 +106,7 @@ class Queue(_StructRenderer, Insertable):
         @param[out] target the queue to construct
         @param[in] capacity the number of elements to reserve room for
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         if({m.capacity} > 0) {{
           target->elements = {self.memory.allocate(self.element, m.capacity)};
@@ -92,7 +117,7 @@ class Queue(_StructRenderer, Insertable):
 
     with self.destroy as m:
       if self.element.destructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           if(target->elements) {{
@@ -101,13 +126,13 @@ class Queue(_StructRenderer, Insertable):
           }}
         """
       else:
-        m.inline_code = f"""
+        m.inline_code = lambda m: f"""
           assert(target);
           if(target->elements) {self.memory.free("target->elements")};
         """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         assert(source);
@@ -121,9 +146,10 @@ class Queue(_StructRenderer, Insertable):
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         target->elements = source->elements;
         target->capacity = source->capacity;
         target->size = source->size;
@@ -160,19 +186,23 @@ class Queue(_StructRenderer, Insertable):
         """
       m.code = _grow_code
 
-    with self.method(None, ("sift", "up"), {"target": inout(self), "index": std.size_t}, hidden=True, visibility="internal", brief="Sift element up in heap (internal)") as m:
+    with self.method(None, ("sift", "up"), {"target": inout(self), "index": std.size_t}, hidden=True, visibility="internal",
+      constraint=lambda: self.element.orderable and (self.element.swappable or self.element.moveable or self.element.copyable),
+      brief="Sift element up in heap (internal)") as m:
       m.code = lambda m: f"""
         size_t parent;
         assert(target);
         while({m.index}) {{
           parent = ({m.index} - 1)/2;
           if({self.element.compare(self.element.variable("target->elements[parent]"), self.element.variable(f"target->elements[{m.index}]"))} >= 0) break;
-          {self.element.swap(self.element.variable("target->elements[parent]"), self.element.variable(f"target->elements[{m.index}]"))};
+          {self._swap_elements(self.element.variable("target->elements[parent]"), self.element.variable(f"target->elements[{m.index}]"))}
           {m.index} = parent;
         }}
       """
 
-    with self.method(None, ("sift", "down"), {"target": inout(self), "index": std.size_t}, hidden=True, visibility="internal", brief="Sift element down in heap (internal)") as m:
+    with self.method(None, ("sift", "down"), {"target": inout(self), "index": std.size_t}, hidden=True, visibility="internal",
+      constraint=lambda: self.element.orderable and (self.element.swappable or self.element.moveable or self.element.copyable),
+      brief="Sift element down in heap (internal)") as m:
       m.code = lambda m: f"""
         size_t child;
         assert(target);
@@ -181,7 +211,7 @@ class Queue(_StructRenderer, Insertable):
           if(child >= target->size) break;
           if(child + 1 < target->size && {self.element.compare(self.element.variable("target->elements[child+1]"), self.element.variable("target->elements[child]"))} > 0) ++child;
           if({self.element.compare(self.element.variable(f"target->elements[{m.index}]"), self.element.variable("target->elements[child]"))} >= 0) break;
-          {self.element.swap(self.element.variable(f"target->elements[{m.index}]"), self.element.variable("target->elements[child]"))};
+          {self._swap_elements(self.element.variable(f"target->elements[{m.index}]"), self.element.variable("target->elements[child]"))}
           {m.index} = child;
         }}
       """
@@ -246,7 +276,7 @@ class Queue(_StructRenderer, Insertable):
         @return the highest priority element
       """) as m:
       result = m.result.variable("result")
-      m.code = lambda m: f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -260,31 +290,35 @@ class Queue(_StructRenderer, Insertable):
       """
 
     with self.put as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self.push(m.target, m.element)};
         return 1;
       """
 
     with self.remove as m:
-      destroy_slot_idx = f"{self.element.destroy(self.element.variable('target->elements[index]'))};" if self.element.destructible else ""
-      m.code = lambda m: f"""
-        size_t index;
-        assert(target);
-        for(index = 0; index < target->size; ++index) {{
-          if({self.element.equal(self.element.variable("target->elements[index]"), m.element)}) {{
-            {destroy_slot_idx}
-            --target->size;
-            if(index < target->size) {{
-              {self.element.move(self.element.variable("target->elements[index]"), slot_size)};
-              {self.sift_down(m.target, "index")};
-              {self.sift_up(m.target, "index")};
+      m.constraint = lambda: self.element.comparable and (self.element.moveable or self.element.copyable)
+      def _remove(m):
+        destroy_slot_idx = f"{self.element.destroy(self.element.variable('target->elements[index]'))};" if self.element.destructible else ""
+        migrate = self._migrate_element("target->elements[index]", slot_size)
+        return f"""
+          size_t index;
+          assert(target);
+          for(index = 0; index < target->size; ++index) {{
+            if({self.element.equal(self.element.variable("target->elements[index]"), m.element)}) {{
+              {destroy_slot_idx}
+              --target->size;
+              if(index < target->size) {{
+                {migrate}
+                {self.sift_down(m.target, "index")};
+                {self.sift_up(m.target, "index")};
+              }}
+              return 1;
             }}
-            return 1;
           }}
-        }}
-        return 0;
-      """
+          return 0;
+        """
+      m.code = _remove
 
     with self.method(self.element, "top", {"target": self}, constraint=lambda: self.element.copyable and self.element.orderable, brief="Get highest priority element",
       description="""
@@ -295,7 +329,7 @@ class Queue(_StructRenderer, Insertable):
         @return the highest priority element without removing it
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -312,7 +346,7 @@ class Queue(_StructRenderer, Insertable):
         @param[in] target the queue to read - must not be empty
         @return a constant view of the highest priority element
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {slot0.bind(m.result)};

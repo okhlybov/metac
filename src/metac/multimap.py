@@ -43,61 +43,86 @@ class _Entry(Record):
     _values = self.values.variable("target->values")
 
     with self.method(Callable.Parameter(self.element_p), ("element", "view"), {"target": self}, hidden=True, visibility="internal", brief="Get view of values collection (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.values.variable("target->values").bind(m.result)};
       """
 
     with self.method(Callable.Parameter(self.index_p), ("index", "view"), {"target": self}, hidden=True, visibility="internal", brief="Get view of index (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.index.variable("target->index").bind(m.result)};
       """
 
     with self.method(None, ("emplace", "index"), {"target": inout(self), "index": self.index}, hidden=True, visibility="internal", constraint=lambda: self.index.copyable, brief="Emplace index (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self.index.copy(_index, m.index)};
       """
 
     with self.method(None, ("destroy", "index"), {"target": inout(self)}, hidden=True, visibility="internal", brief="Destroy index (internal)") as m:
       if self.index.destructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           {self.index.destroy(_index)};
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
         """
 
     with self.method(None, ("emplace", "element"), {"target": inout(self), "element": self.values}, hidden=True, visibility="internal", constraint=lambda: self.values.copyable, brief="Emplace values collection (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self.values.copy(_values, m.element)};
       """
 
     with self.method(None, ("destroy", "element"), {"target": inout(self)}, hidden=True, visibility="internal", brief="Destroy values collection (internal)") as m:
       if self.values.destructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           {self.values.destroy(_values)};
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
         """
 
     self.hash_lookup_hash = Macro(std.size_t, {"target": self}, lambda target: str(self.index.hash( self.index.variable(f"(({target}).index)") )))
     self.hash_lookup_equal = Macro("int", {"left": self, "right": self}, lambda left, right: str(self.index.equal( self.index.variable(f"(({left}).index)"), self.index.variable(f"(({right}).index)") )))
 
+    if self.index.comparable:
+      with self.equal as m:
+        m.code = lambda m: f"""
+          assert(left);
+          assert(right);
+          return {self.index.equal(self.index.variable("((left)->index)"), self.index.variable("((right)->index)"))};
+        """
+
     if self.orderable:
       with self.compare as m:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(left);
           assert(right);
           return {self.index.compare(self.index.variable("((left)->index)"), self.index.variable("((right)->index)"))};
         """
+
+    # Keep _Entry hashable by key when the payload collection is unhashable so
+    # hash-backed multimaps do not fail rendering the inherited Record.hash body.
+    if self.index.hashable and not self.values.hashable:
+      with self.hash as m:
+        def _hash_key_only(m):
+          state = self.hasher.state_t.variable("state")
+          target = f"({m.target.bind(self)})"
+          return f"""
+            {state.definition}; size_t result;
+            {self.hasher.create(state)};
+            {self.hasher.update(state, self.index.hash(self.index.variable(f"{target}.index")))};
+            result = {self.hasher.hash(state)};
+            {self.hasher.destroy(state)};
+            return result;
+          """
+        m.code = _hash_key_only
 
 
 # Two-tier Forward range for generic multimaps
@@ -148,7 +173,7 @@ class Range(_Range, Forward):
         @return the range covering the whole multimap {order_doc}
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         const {entry.name}* e;
         {result.definition};
         assert(iterable);
@@ -170,7 +195,7 @@ class Range(_Range, Forward):
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return !target->valid;
       """
@@ -183,7 +208,7 @@ class Range(_Range, Forward):
         @param[in] target the non-empty range to inspect
         @return a constant view of the front index
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(target->valid);
         return (const {self.index}*)target->cur_index;
@@ -198,7 +223,7 @@ class Range(_Range, Forward):
       """) as m:
       result = m.result.variable("result")
       index_src = self.index.variable("(*target->cur_index)") if isinstance(self.index, metac.core.Primitive) else self.index.view_type.variable("target->cur_index")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(target->valid);
@@ -207,7 +232,7 @@ class Range(_Range, Forward):
       """
 
     with self.front_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(target->valid);
         return {col_range.front_view(val_r)};
@@ -215,7 +240,7 @@ class Range(_Range, Forward):
 
     with self.front as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(target->valid);
@@ -224,7 +249,7 @@ class Range(_Range, Forward):
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         const {entry.name}* e;
         assert(target);
         assert(target->valid);
@@ -275,8 +300,16 @@ class Map(Multimapping):
     self.range = Range(self)
 
   @property
+  def comparable(self):
+    return self.index.comparable and self._collection.comparable
+
+  @property
   def orderable(self):
-    return self._set.orderable
+    return self._set.orderable and (self._collection.orderable or self.element.orderable)
+
+  @property
+  def hashable(self):
+    return self.index.hashable and self._collection.hashable
 
   def _render_struct(self, stream, header):
     super()._render_struct(stream, header)
@@ -306,72 +339,148 @@ class Map(Multimapping):
     _right = set.variable("right->set")
 
     with self.create as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {set.create(_target)};
         target->size = 0;
       """
 
     with self.destroy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {set.destroy(_target)};
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         {set.copy(_target, _source)};
         target->size = source->size;
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         {set.move(_target, _source)};
         target->size = source->size;
         source->size = 0;
       """
 
+    # Compare both keys and per-key value collections to stay consistent with hash
+    # (which hashes the full key -> collection entry).
     with self.equal as m:
-      m.code = f"""
-        assert(left);
-        assert(right);
-        if(left->size != right->size) return 0;
-        return {set.equal(_left, _right)};
-      """
+      def _equal(m):
+        e_l = Indirection(entry, constant=True).variable("e_l")
+        e_r = Indirection(entry, constant=True).variable("e_r")
+        if self._set.orderable:
+          rl = set.range.variable("left_r")
+          rr = set.range.variable("right_r")
+          return f"""
+            {rl.definition};
+            {rr.definition};
+            {e_l.definition};
+            {e_r.definition};
+            assert(left);
+            assert(right);
+            if(left == right) return 1;
+            if(left->size != right->size) return 0;
+            if({set.size(_left)} != {set.size(_right)}) return 0;
+            for({rl} = {set.range.new(_left)}, {rr} = {set.range.new(_right)}; !{set.range.empty(rl)} && !{set.range.empty(rr)}; {set.range.move_front(rl)}, {set.range.move_front(rr)}) {{
+              {e_l} = ({e_l.type}){set.range.front_view(rl)};
+              {e_r} = ({e_r.type}){set.range.front_view(rr)};
+              if(!{self.index.equal(entry.index_view(e_l), entry.index_view(e_r))}) return 0;
+              if(!{col.equal(entry.element_view(e_l), entry.element_view(e_r))}) return 0;
+            }}
+            return 1;
+          """
+        r = set.range.variable("r")
+        return f"""
+          {r.definition};
+          {e_l.definition};
+          {e_r.definition};
+          assert(left);
+          assert(right);
+          if(left == right) return 1;
+          if(left->size != right->size) return 0;
+          if({set.size(_left)} != {set.size(_right)}) return 0;
+          for({r} = {set.range.new(_left)}; !{set.range.empty(r)}; {set.range.move_front(r)}) {{
+            {e_l} = ({e_l.type}){set.range.front_view(r)};
+            {e_r} = ({e_r.type}){set.find_view(_right, e_l)};
+            if(!{e_r}) return 0;
+            if(!{col.equal(entry.element_view(e_l), entry.element_view(e_r))}) return 0;
+          }}
+          return 1;
+        """
+      m.code = _equal
 
     with self.hash as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {set.hash(_target)};
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
 
     with self.size as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return target->size;
       """
 
     if self.orderable:
       with self.compare as m:
-        m.code = f"""
-          assert(left);
-          assert(right);
-          return {set.compare(_left, _right)};
-        """
+        def _compare(m):
+          rl = set.range.variable("left_r")
+          rr = set.range.variable("right_r")
+          e_l = Indirection(entry, constant=True).variable("e_l")
+          e_r = Indirection(entry, constant=True).variable("e_r")
+          if col.orderable:
+            vr_defs = ""
+            cmp_values = f"order = {col.compare(entry.element_view(e_l), entry.element_view(e_r))}; if(order) return order;"
+          else:
+            vl = col.range.variable("vl")
+            vr = col.range.variable("vr")
+            vr_defs = f"{vl.definition}; {vr.definition};"
+            cmp_values = f"""
+              for({vl} = {col.range.new(entry.element_view(e_l))}, {vr} = {col.range.new(entry.element_view(e_r))}; !{col.range.empty(vl)} && !{col.range.empty(vr)}; {col.range.move_front(vl)}, {col.range.move_front(vr)}) {{
+                order = {self.element.compare(col.range.front_view(vl), col.range.front_view(vr))};
+                if(order) return order;
+              }}
+              order = {col.range.empty(vl)} ? ({col.range.empty(vr)} ? 0 : -1) : +1;
+              if(order) return order;
+            """
+          return f"""
+            {rl.definition};
+            {rr.definition};
+            {vr_defs}
+            {e_l.definition};
+            {e_r.definition};
+            int order;
+            assert(left);
+            assert(right);
+            if(left == right) return 0;
+            for({rl} = {set.range.new(_left)}, {rr} = {set.range.new(_right)}; !{set.range.empty(rl)} && !{set.range.empty(rr)}; {set.range.move_front(rl)}, {set.range.move_front(rr)}) {{
+              {e_l} = ({e_l.type}){set.range.front_view(rl)};
+              {e_r} = ({e_r.type}){set.range.front_view(rr)};
+              order = {self.index.compare(entry.index_view(e_l), entry.index_view(e_r))};
+              if(order) return order;
+              {cmp_values}
+            }}
+            return {set.range.empty(rl)} ? ({set.range.empty(rr)} ? 0 : -1) : +1;
+          """
+        m.code = _compare
 
     with self.find_view as m:
       r = set.range.variable("r")
-      m.code = f"""
+      m.code = lambda m: f"""
         {r.definition};
         const {entry.name}* e;
         {self.element.view_type} fv;
@@ -387,7 +496,7 @@ class Map(Multimapping):
     with self.view as m:
       found = Indirection(entry, constant=True).variable("found")
       vr = col.range.variable("vr")
-      m.code = f"""
+      m.code = lambda m, found=found, vr=vr: f"""
         {_probe.definition};
         {found.definition};
         assert(target);
@@ -403,7 +512,7 @@ class Map(Multimapping):
       """
 
     with self.indexed as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.view(m.target, m.index)} != NULL;
       """
@@ -411,7 +520,7 @@ class Map(Multimapping):
     with self.get as m:
       result = m.result.variable("result")
       element_view = self.element.view_type.variable("elem_p")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         {element_view.definition};
         assert(target);
@@ -423,7 +532,7 @@ class Map(Multimapping):
 
     with self.put as m:
       found = Indirection(entry, constant=True).variable("found")
-      m.code = f"""
+      m.code = lambda m, found=found: f"""
         {_probe.definition};
         {found.definition};
         assert(target);
@@ -460,7 +569,7 @@ class Map(Multimapping):
 
     with self.count as m:
       found = Indirection(entry, constant=True).variable("found")
-      m.code = f"""
+      m.code = lambda m, found=found: f"""
         {_probe.definition};
         {found.definition};
         size_t cnt;
@@ -474,6 +583,7 @@ class Map(Multimapping):
       """
 
     with self.remove as m:
+      m.constraint = lambda: (self.index.comparable or self.index.orderable) and self.element.comparable
       found = Indirection(entry, constant=True).variable("found")
       if hasattr(col, "range"):
         vr = col.range.variable("vr")
@@ -497,7 +607,7 @@ class Map(Multimapping):
         found_val = ""
 
       deref = "*" if isinstance(self.element, metac.core.Primitive) else ""
-      m.code = f"""
+      m.code = lambda m, found=found: f"""
         {_probe.definition};
         {found.definition};
         {vr_def}
@@ -523,7 +633,7 @@ class Map(Multimapping):
 
     with self.wipe as m:
       found = Indirection(entry, constant=True).variable("found")
-      m.code = f"""
+      m.code = lambda m, found=found: f"""
         {_probe.definition};
         {found.definition};
         size_t wiped;
@@ -545,7 +655,7 @@ class Map(Multimapping):
     with self.equal_range as m:
       result = m.result.variable("result")
       found = Indirection(entry, constant=True).variable("found")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         {_probe.definition};
         {found.definition};

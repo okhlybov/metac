@@ -25,8 +25,11 @@ _allocate_code = Code(
       return ptr;
     }
     void* _metac_calloc(size_t count, size_t size) {
+      /* calloc() rejects the wrapping product itself - so the failure of a
+         non-empty request is always genuine. The product is deliberately not
+         re-evaluated here: the wrapped product of a huge request may read as zero */
       void* ptr = calloc(count, size);
-      if(!ptr && count*size > 0) {
+      if(!ptr && count > 0 && size > 0) {
         assert(0 && "calloc() returned NULL");
         abort();
       }

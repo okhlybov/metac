@@ -106,7 +106,7 @@ int   T_compare(const T* left, const T* right);   /* when orderable    */
 size_t T_hash  (const T* target);                 /* when hashable     */
 ```
 
-plus the container-specific operations (`set`/`get`/`view`/`contains` for sequences and sets, `put`/`remove` for sets, `get`/`set`/`view` for maps, `empty`/`size`, forward ranges for iteration, …).
+plus the container-specific operations (`set`/`get`/`view`/`contains` for sequences and sets, `put`/`remove` for sets, `get`/`set`/`view`/`indexed` for maps, `empty`/`size`, forward ranges for iteration, …).
 
 ## Tutorial: a complete project, end to end
 

@@ -59,26 +59,125 @@ unsigned_long_long = unsigned_long_long_int = _primitive("unsigned long long", m
 
 size_t = _primitive("size_t", dependencies=(stddef_h,))
 ptrdiff_t = _primitive("ptrdiff_t", dependencies=(stddef_h,))
-uintptr_t = _primitive("uintptr_t", dependencies=(stddef_h,))
+uintptr_t = _primitive("uintptr_t", dependencies=(stdint_h,))
 va_list = _primitive("va_list", dependencies=(stdarg_h,))
 
-float = _primitive("float")
-double = _primitive("double")
-long_double = _primitive("long double", matcher=r"^long\s+double$")
+_float_code = Code(
+  dependencies=(stddef_h, stdint_h, string_h, math_h, metac.core._linkage_code),
+  interface="""
+    /** @private */
+    METAC_STATIC_INLINE
+    int _metac_double_equal(double left, double right) {
+      return (left == right) || ((left != left) && (right != right));
+    }
 
-float_t = _primitive("float_t", dependencies=(math_h,))
-double_t = _primitive("double_t", dependencies=(math_h,))
+    /** @private */
+    METAC_STATIC_INLINE
+    int _metac_double_compare(double left, double right) {
+      if(left != left) return (right != right) ? 0 : +1;
+      if(right != right) return -1;
+      return (left > right) - (left < right);
+    }
+
+    /** @private */
+    METAC_STATIC_INLINE
+    size_t _metac_float_hash(float value) {
+      uint32_t bits;
+      if(value == 0.0f) return 0;
+      if(value != value) return (size_t)0x7fc00000UL;
+      memcpy(&bits, &value, sizeof(bits));
+      bits ^= bits >> 16;
+      bits *= 0x45d9f3bU;
+      bits ^= bits >> 16;
+      return (size_t)bits;
+    }
+
+    /** @private */
+    METAC_STATIC_INLINE
+    size_t _metac_double_hash(double value) {
+      uint64_t bits;
+      if(value == 0.0) return 0;
+      if(value != value) return (size_t)0x7ff8000000000000ULL;
+      memcpy(&bits, &value, sizeof(bits));
+      bits ^= bits >> 33;
+      bits *= 0xff51afd7ed558ccdULL;
+      bits ^= bits >> 33;
+      return (size_t)bits;
+    }
+
+    /** @private */
+    METAC_STATIC_INLINE
+    int _metac_long_double_equal(long double left, long double right) {
+      return (left == right) || ((left != left) && (right != right));
+    }
+
+    /** @private */
+    METAC_STATIC_INLINE
+    int _metac_long_double_compare(long double left, long double right) {
+      if(left != left) return (right != right) ? 0 : +1;
+      if(right != right) return -1;
+      return (left > right) - (left < right);
+    }
+
+    /** @private */
+    METAC_STATIC_INLINE
+    size_t _metac_long_double_hash(long double value) {
+      int exp = 0;
+      long double frac;
+      uint64_t h;
+      if(value == 0.0L) return 0;
+      if(value != value) return (size_t)0x7ff8000000000000ULL;
+      if(value > 0.0L && value - value != 0.0L) return (size_t)0x7ff0000000000000ULL;
+      if(value < 0.0L && value - value != 0.0L) return (size_t)0xfff0000000000000ULL;
+      frac = frexpl(value, &exp);
+      h = (uint64_t)(int64_t)ldexpl(frac, 53);
+      h ^= (uint64_t)(int64_t)exp * 0x9e3779b97f4a7c15ULL;
+      h ^= h >> 33;
+      h *= 0xff51afd7ed558ccdULL;
+      h ^= h >> 33;
+      return (size_t)h;
+    }
+  """
+)
+
+
+# Floating-point primitive with total ordering (NaN sorts last, NaN == NaN, -0.0 == +0.0)
+# and canonical bit/mantissa hashing consistent with equality.
+class _Float(metac.core.Primitive):
+
+  def __init__(self, *args, equal_fn="_metac_double_equal", compare_fn="_metac_double_compare", hash_fn="_metac_double_hash", dependencies=(), **kwargs):
+    self._equal_fn = equal_fn
+    self._compare_fn = compare_fn
+    self._hash_fn = hash_fn
+    super().__init__(*args, dependencies=(*dependencies, _float_code), **kwargs)
+
+  def __setup__(self):
+    super().__setup__()
+    self.equal = Macro.of(self.equal, lambda left, right: f"{self._equal_fn}({left}, {right})")
+    self.compare = Macro.of(self.compare, lambda left, right: f"{self._compare_fn}({left}, {right})")
+    self.hash = Macro.of(self.hash, lambda target: f"{self._hash_fn}({target})")
+
+
+float = _primitive("float", cls=_Float, hash_fn="_metac_float_hash")
+double = _primitive("double", cls=_Float, hash_fn="_metac_double_hash")
+long_double = _primitive("long double", cls=_Float, matcher=r"^long\s+double$", equal_fn="_metac_long_double_equal", compare_fn="_metac_long_double_compare", hash_fn="_metac_long_double_hash")
+
+float_t = _primitive("float_t", cls=_Float, equal_fn="_metac_long_double_equal", compare_fn="_metac_long_double_compare", hash_fn="_metac_long_double_hash", dependencies=(math_h,))
+double_t = _primitive("double_t", cls=_Float, equal_fn="_metac_long_double_equal", compare_fn="_metac_long_double_compare", hash_fn="_metac_long_double_hash", dependencies=(math_h,))
 
 
 #
 class _Complex(metac.core.Primitive):
-  
-  def __init__(self, *args, **kwargs):
-    super().__init__(*args, dependencies=(_complex_code,), **kwargs)
+
+  def __init__(self, *args, equal_fn="_metac_double_equal", hash_fn="_metac_double_hash", **kwargs):
+    self._equal_fn = equal_fn
+    self._hash_fn = hash_fn
+    super().__init__(*args, dependencies=(_complex_code, _float_code), **kwargs)
 
   def __setup__(self):
     super().__setup__()
-    self.hash = Macro.of(self.hash, lambda target: f"(size_t)(creal({target})) ^ (size_t)(cimag({target}))")
+    self.equal = Macro.of(self.equal, lambda left, right: f"({self._equal_fn}(creal({left}), creal({right})) && {self._equal_fn}(cimag({left}), cimag({right})))")
+    self.hash = Macro.of(self.hash, lambda target: f"_metac_complex_hash_combine({self._hash_fn}(creal({target})), {self._hash_fn}(cimag({target})))")
 
   @property
   def orderable(self):
@@ -95,7 +194,7 @@ for bits in (8, 16, 32, 64):
 
  
 _complex_code = Code(
-  dependencies=(complex_h, tgmath_h, metac.core._linkage_code),
+  dependencies=(complex_h, tgmath_h, limits_h, stddef_h, metac.core._linkage_code),
   interface="""
     #ifdef __cplusplus
       #include <complex>
@@ -110,10 +209,16 @@ _complex_code = Code(
       typedef double complex metac_double_complex_t;
       typedef long double complex metac_long_double_complex_t;
     #endif
+
+    /** @private */
+    METAC_STATIC_INLINE
+    size_t _metac_complex_hash_combine(size_t re, size_t im) {
+      return re ^ ((im << 1) | (im >> (sizeof(size_t) * CHAR_BIT - 1)));
+    }
   """
 )
 
 
-long_double_complex = _primitive("metac_long_double_complex_t", cls=_Complex, matcher=r"^long\s+double\s+(complex|_Complex)$")
-double_complex = _primitive("metac_double_complex_t", cls=_Complex, matcher=r"^double\s+(complex|_Complex)$")
-float_complex = _primitive("metac_float_complex_t", cls=_Complex, matcher=r"^float\s+(complex|_Complex)$")
+long_double_complex = _primitive("metac_long_double_complex_t", cls=_Complex, matcher=r"^long\s+double\s+(complex|_Complex)$", equal_fn="_metac_long_double_equal", hash_fn="_metac_long_double_hash")
+double_complex = _primitive("metac_double_complex_t", cls=_Complex, matcher=r"^double\s+(complex|_Complex)$", equal_fn="_metac_double_equal", hash_fn="_metac_double_hash")
+float_complex = _primitive("metac_float_complex_t", cls=_Complex, matcher=r"^float\s+(complex|_Complex)$", equal_fn="_metac_double_equal", hash_fn="_metac_float_hash")

@@ -218,4 +218,77 @@ with tempfile.TemporaryDirectory() as tmpdir:
       m.add(Code(definitions="int x = 1;"))
   assert sorted(os.listdir(tmpdir)) == ["m_auto.c", "m_auto.h"]
 
+# Test 14: A script that raises leaves the previous generation and its state intact -
+# the outputs are written only by the with-block completing normally, so the build
+# systems never see the truncated module recorded as current
+with tempfile.TemporaryDirectory() as tmpdir:
+  prefix = os.path.join(tmpdir, "m")
+  with Module(prefix, directory=tmpdir, stateful=True) as m:
+    for i in range(16):
+      m.add(Code(definitions=f"int good_{i} = {i};"))
+  outputs = [os.path.join(tmpdir, f) for f in ("m_auto.h", "m_auto.c")]
+  state_path = os.path.join(tmpdir, ".metac", "m.state")
+  good = [open(p).read() for p in outputs]
+  good_state = open(state_path).read()
+
+  for failure in (RuntimeError("boom"), KeyboardInterrupt()):
+    try:
+      with Module(prefix, directory=tmpdir, stateful=True) as m:
+        m.add(Code(definitions="int partial = 0;"))
+        raise failure
+    except type(failure):
+      pass
+    else:
+      raise AssertionError("the with-block swallowed the exception")
+    assert [open(p).read() for p in outputs] == good, "failed generation overwrote the outputs"
+    assert open(state_path).read() == good_state, "failed generation refreshed the state"
+    assert sorted(os.listdir(tmpdir)) == [".metac", "m_auto.c", "m_auto.h"], "a draft was left behind"
+
+  # A failure inside the rendering itself (an entity raising while rendered)
+  # discards the draft of the file being written
+  class Broken(Code):
+    def render_definitions(self, stream, header):
+      if not header:
+        raise RuntimeError("broken entity")
+      super().render_definitions(stream, header)
+  try:
+    with Module(prefix, directory=tmpdir, stateful=False) as m:
+      m.add(Broken(definitions="int never = 0;"))
+  except RuntimeError:
+    pass
+  else:
+    raise AssertionError("the rendering failure was not propagated")
+  assert not [f for f in os.listdir(tmpdir) if f.endswith("~")], "a draft was left behind"
+  assert [open(p).read() for p in outputs] == good, "failed rendering overwrote the outputs"
+
+# Test 15: Concurrent generations sharing one directory - the drafts are unique per
+# generation. The same module generated twice at once (a parallel build racing an
+# IDE's regeneration, for example) is the worst case: with the fixed per-target
+# draft names one run renamed the other's half-written draft away from under it
+import subprocess
+import sys
+src_path = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+with tempfile.TemporaryDirectory() as tmpdir:
+  program = f"""
+import sys
+sys.path.insert(0, {src_path!r})
+from metac.module import Module, Code
+name = sys.argv[1]
+directory = sys.argv[2]
+with Module(name, directory=directory, stateful=True, source_count=2) as m:
+  for i in range(40):
+    m.add(Code(definitions=f"int {{name}}_{{i}} = {{i}};"))
+print("ok")
+"""
+  count = 24
+  runs = [subprocess.Popen([sys.executable, "-c", program, "mod", tmpdir],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(count)]
+  for i, run in enumerate(runs):
+    out, err = run.communicate()
+    assert run.returncode == 0 and out.strip() == "ok", f"generation {i} failed:\n{err}"
+  for name in ("mod_auto.h", "mod_auto1.c", "mod_auto2.c", os.path.join(".metac", "mod.state")):
+    assert os.path.exists(os.path.join(tmpdir, name)), f"{name} is missing"
+  leftovers = [f for f in os.listdir(tmpdir) if f.endswith("~")]
+  assert not leftovers, f"drafts were left behind: {leftovers}"
+
 

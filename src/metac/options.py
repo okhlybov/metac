@@ -49,7 +49,7 @@ class Option(Composite):
     e = "(*target)"
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self._mark(0)(e)};
       """
@@ -57,31 +57,35 @@ class Option(Composite):
     destroy_slot = element.destroy(self._slot_var(e)) if self.destructible else ""
     if self.destructible:
       with self.destroy as m:
-        m.inline_code = f"""
+        m.inline_code = lambda m: f"""
           assert(target);
           if({self._engaged(e)}) {{{destroy_slot};}}
         """
 
-    with self.copy as m:
-      m.inline_code = f"""
-        assert(target);
-        assert(source);
-        if({self._engaged("(*source)")}) {{
-          {element.copy(self._slot_var(e), self._slot_var("(*source)"))};
-        }}
-        {self._mark_states_from(e, "(*source)")};
-      """
+    if element.copyable:
+      with self.copy as m:
+        m.inline_code = lambda m: f"""
+          assert(target);
+          assert(source);
+          if(target == source) return;
+          if({self._engaged("(*source)")}) {{
+            {element.copy(self._slot_var(e), self._slot_var("(*source)"))};
+          }}
+          {self._mark_states_from(e, "(*source)")};
+        """
 
-    with self.move as m:
-      m.inline_code = f"""
-        assert(target);
-        assert(source);
-        if({self._engaged("(*source)")}) {{
-          {element.move(self._slot_var(e), self._slot_var("(*source)"))};
-        }}
-        {self._mark_states_from(e, "(*source)")};
-        {self._mark(0)("(*source)")};
-      """
+    if element.moveable:
+      with self.move as m:
+        m.inline_code = lambda m: f"""
+          assert(target);
+          assert(source);
+          if(target == source) return;
+          if({self._engaged("(*source)")}) {{
+            {element.move(self._slot_var(e), self._slot_var("(*source)"))};
+          }}
+          {self._mark_states_from(e, "(*source)")};
+          {self._mark(0)("(*source)")};
+        """
 
     # The exchange of the raw representations is the O(1) swap - the total ownership
     # is preserved with each side ending up owning exactly what the other held, so
@@ -90,7 +94,7 @@ class Option(Composite):
     # default-constructed (allocating) element - leaked by the skipped destroy
     with self.swap as m:
       temp = self.variable("temp")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {temp.definition};
         assert(left);
         assert(right);
@@ -101,38 +105,50 @@ class Option(Composite):
 
     if element.comparable:
       with self.equal as m:
-        state_diff = [f"if(({self._is(s)('(*left)')}) != ({self._is(s)('(*right)')})) return 0;" for s in self.sentinel_states]
-        m.inline_code = [f"assert(left);", f"assert(right);", *state_diff,
-                         f"if(!{self._engaged('(*left)')}) return 1;",
-                         f"return {element.equal(self._slot_var('(*left)'), self._slot_var('(*right)'))};"]
+        def _equal(m):
+          state_diff = [f"if(({self._is(s)('(*left)')}) != ({self._is(s)('(*right)')})) return 0;" for s in self.sentinel_states]
+          return "".join([
+            "assert(left);", "assert(right);", *state_diff,
+            f"if(!{self._engaged('(*left)')}) return 1;",
+            f"return {element.equal(self._slot_var('(*left)'), self._slot_var('(*right)'))};",
+          ])
+        m.inline_code = _equal
 
     if element.orderable:
       with self.compare as m:
         # empty orders before the value which orders before the user states in index order
-        user_states = [s for s in self.sentinel_states if s != 0]
-        def side(e):
-          chain = [f"({self._is(0)(e)}) ? 0 : "]
-          for rank, s in enumerate(user_states, start=2):
-            chain.append(f"({self._is(s)(e)}) ? {rank} : ")
-          return f"({''.join(chain)}1)"
-        m.inline_code = [f"int l, r;",
-                         f"assert(left);", f"assert(right);",
-                         f"l = {side('(*left)')}; r = {side('(*right)')};",
-                         f"if(l != r) return l < r ? -1 : +1;",
-                         f"if(l != 1) return 0;",
-                         f"return {element.compare(self._slot_var('(*left)'), self._slot_var('(*right)'))};"]
+        def _compare(m):
+          user_states = [s for s in self.sentinel_states if s != 0]
+          def side(e):
+            chain = [f"({self._is(0)(e)}) ? 0 : "]
+            for rank, s in enumerate(user_states, start=2):
+              chain.append(f"({self._is(s)(e)}) ? {rank} : ")
+            return f"({''.join(chain)}1)"
+          return "".join([
+            "int l, r;",
+            "assert(left);", "assert(right);",
+            f"l = {side('(*left)')}; r = {side('(*right)')};",
+            "if(l != r) return l < r ? -1 : +1;",
+            "if(l != 1) return 0;",
+            f"return {element.compare(self._slot_var('(*left)'), self._slot_var('(*right)'))};",
+          ])
+        m.inline_code = _compare
 
     if element.hashable:
       with self.hash as m:
-        state = self.hasher.state_t.variable("state")
-        m.inline_code = [f"{state.definition}; size_t result;",
-                         f"assert(target);",
-                         f"{self.hasher.create(state)};",
-                         f"{self.hasher.update(state, f'(size_t)({self._state_chain(e)})')};",
-                         f"if({self._engaged(e)}) {self.hasher.update(state, element.hash(self._slot_var(e)))};",
-                         f"result = {self.hasher.hash(state)};",
-                         f"{self.hasher.destroy(state)};",
-                         f"return result;"]
+        def _hash(m):
+          state = self.hasher.state_t.variable("state")
+          return "".join([
+            f"{state.definition}; size_t result;",
+            "assert(target);",
+            f"{self.hasher.create(state)};",
+            f"{self.hasher.update(state, f'(size_t)({self._state_chain(e)})')};",
+            f"if({self._engaged(e)}) {self.hasher.update(state, element.hash(self._slot_var(e)))};",
+            f"result = {self.hasher.hash(state)};",
+            f"{self.hasher.destroy(state)};",
+            "return result;",
+          ])
+        m.inline_code = _hash
 
     with self.method("int", "empty", {"target": self}, brief="Check for the empty state",
       description="""
@@ -142,7 +158,7 @@ class Option(Composite):
         @param[in] target the optional to check
         @return non-zero when the optional is in the empty state
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self._is(0)(e)};
       """
@@ -158,7 +174,7 @@ class Option(Composite):
               @param[in] target the optional to check
               @return non-zero when the optional is in the {name} state
             """) as m:
-            m.inline_code = f"""
+            m.inline_code = lambda m, s=s: f"""
               assert(target);
               return {self._is(s)(e)};
             """
@@ -171,7 +187,7 @@ class Option(Composite):
         @param[in] target the optional to check
         @return non-zero when the optional holds an element value
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self._engaged(e)};
       """
@@ -184,7 +200,7 @@ class Option(Composite):
         @param[in] target the optional to inspect
         @return the current state index
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self._state_chain(e)};
       """
@@ -198,7 +214,7 @@ class Option(Composite):
           @return the held element value
         """) as m:
         result = m.result.variable("result")
-        m.inline_code = f"""
+        m.inline_code = lambda m: f"""
           {result.definition};
           assert(target);
           assert({self._engaged(e)});
@@ -213,7 +229,7 @@ class Option(Composite):
         @param[in] target the optional to inspect
         @return constant view of the held element value
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert({self._engaged(e)});
         return {self._slot_var(e).bind(m.result)};
@@ -235,8 +251,9 @@ class Option(Composite):
         guard = f"""
           if({self._engaged(e)} && {alias_check(element, self._slot(e), m.element, equal=True)}) return;
         """ if self_aliasing else ""
-        m.inline_code = f"""
+        m.inline_code = lambda m, engaged_code=engaged_code: f"""
           assert(target);
+          {self._assert_engaged(f"({m.element.bind(element)})")}
           {guard}
           if({self._engaged(e)}) {{{destroy_slot};}}
           {element.copy(self._slot_var(e), m.element)};{engaged_code}
@@ -255,7 +272,7 @@ class Option(Composite):
         create_args = [getattr(m, name) for name in element.constructor_parameters]
         engaged_mark = self._mark(self.engaged_state)(e)
         engaged_code = f"\n          {engaged_mark};" if engaged_mark else ""
-        m.inline_code = f"""
+        m.inline_code = lambda m: f"""
           assert(target);
           if({self._engaged(e)}) {{{destroy_slot};}}
           {element.create(self._slot_var(e), *create_args)};{engaged_code}
@@ -268,7 +285,7 @@ class Option(Composite):
 
         @param[in,out] target the optional to reset
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         if({self._engaged(e)}) {{{destroy_slot};}}
         {self._mark(0)(e)};
@@ -284,7 +301,7 @@ class Option(Composite):
           @param[in] state the state to enter
         """) as m:
         marks = [f"if({m.state} == {s}) {{{self._mark(s)(e)};}}" for s in self.sentinel_states]
-        m.inline_code = f"""
+        m.inline_code = lambda m: f"""
           assert(target);
           assert({m.state} >= 0 && {m.state} < {self.nstates});
           if({self._engaged(e)}) {{
@@ -292,6 +309,9 @@ class Option(Composite):
           }}
           {" ".join(marks)}
         """
+
+  def _assert_engaged(self, expr):
+    return ""
 
   # Marks the target storage with the state the source storage is in
   def _mark_states_from(self, target_e, source_e):
@@ -319,6 +339,10 @@ class Option(Composite):
   @property
   def copyable(self):
     return self.element.copyable
+
+  @property
+  def moveable(self):
+    return self.element.moveable
 
   @property
   def comparable(self):

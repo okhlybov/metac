@@ -7,13 +7,21 @@ from metac.core import inout, _type, _StructRenderer, Indirection, Callable
 
 
 #
-class Set(_StructRenderer, metac.set.Set, Ordered):
+class Set(_StructRenderer, metac.set._Treelike, metac.set.Set, Ordered):
 
   brief = "Ordered set of distinct values implemented as a B-Tree - iterates in sorted order"
 
   def __init__(self, name, element, *args, order=4, node_capacity=None, dependencies=(), **kwargs):
+    # The minimum degree of the tree must be an integer of at least 2 - the lesser
+    # values degenerate the node layout (t = 1 leaves no room for the keys at all)
+    # and a non-integer one does not even spell a valid array bound
     if node_capacity is not None:
-      order = max(2, (node_capacity + 1) // 2)
+      if not isinstance(node_capacity, int) or isinstance(node_capacity, bool) or node_capacity < 1:
+        raise ValueError(f"B-tree node capacity must be a positive integer, got {node_capacity!r}")
+      # The smallest degree whose node holds at least the requested capacity
+      order = max(2, (node_capacity + 2) // 2)
+    if not isinstance(order, int) or isinstance(order, bool) or order < 2:
+      raise ValueError(f"B-tree order must be an integer of at least 2, got {order!r}")
     self.order = order
     super().__init__(name, element, *args, dependencies=(*dependencies, std.size_t), **kwargs)
     self.node = _type(self._decorate_component("node"))
@@ -27,6 +35,14 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
   @property
   def copyable(self):
     return self.element.copyable and self.element.comparable
+
+  def _migrate_element(self, destination, source):
+    dst_v = self.element.variable(destination)
+    src_v = self.element.variable(source) if isinstance(source, str) else source
+    if self.element.moveable:
+      return f"{self.element.move(dst_v, src_v)};"
+    destroy_src = f"{self.element.destroy(src_v)};" if self.element.destructible else ""
+    return f"{self.element.copy(dst_v, src_v)}; {destroy_src}"
 
   def __setup__(self):
     super().__setup__()
@@ -65,7 +81,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     destroy_elem = f"{self.element.destroy(self.element.variable('n->elements[i]'))};" if self.element.destructible else ""
 
     with self.destroy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* n;
         {self.node}* p;
         size_t i;
@@ -95,12 +111,13 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         }}
       """
 
-    with self.method(None, ("split", "child"), {"target": inout(self), "parent": Callable.Parameter(self._node_p), "i": std.size_t}, hidden=True, visibility="internal", brief="Split full child of parent (internal)") as m:
+    with self.method(None, ("split", "child"), {"target": inout(self), "parent": Callable.Parameter(self._node_p), "i": std.size_t}, hidden=True, visibility="internal",
+      constraint=lambda: self.element.moveable or self.element.copyable, brief="Split full child of parent (internal)") as m:
       # The moves vacate the source slots past the post-split count - a move leaves
       # the source default-constructed, so the slots whose create() allocates would
       # leak without the paired destroy
-      _destroy_vacated = lambda e: f"{self.element.destroy(self.element.variable(e))};" if self.element.destructible else ""
-      m.code = f"""
+      _destroy_vacated = lambda e: f"{self.element.destroy(self.element.variable(e))};" if (self.element.destructible and self.element.moveable) else ""
+      m.code = lambda m, _destroy_vacated=_destroy_vacated: f"""
         {self.node}* y;
         {self.node}* z;
         size_t j;
@@ -116,7 +133,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         for(j = 0; j < {max_children}; ++j) z->children[j] = NULL;
 
         for(j = 0; j < {min_keys}; ++j) {{
-          {self.element.move(self.element.variable("z->elements[j]"), self.element.variable(f"y->elements[j + {self.order}]"))};
+          {self._migrate_element("z->elements[j]", f"y->elements[j + {self.order}]")}
           {_destroy_vacated(f"y->elements[j + {self.order}]")}
         }}
         if(!y->is_leaf) {{
@@ -134,9 +151,9 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         parent->children[i + 1] = z;
 
         for(j = parent->count; j > i; --j) {{
-          {self.element.move(self.element.variable("parent->elements[j]"), self.element.variable("parent->elements[j - 1]"))};
+          {self._migrate_element("parent->elements[j]", "parent->elements[j - 1]")}
         }}
-        {self.element.move(self.element.variable("parent->elements[i]"), self.element.variable(f"y->elements[{self.order - 1}]"))};
+        {self._migrate_element("parent->elements[i]", f"y->elements[{self.order - 1}]")}
         {_destroy_vacated(f"y->elements[{self.order - 1}]")}
         ++parent->count;
       """
@@ -144,7 +161,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     mid_element = self.element.variable("node->elements[mid]")
 
     with self.find_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* node;
         size_t low, high, mid;
         int order_cmp;
@@ -167,7 +184,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.put as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* s;
         {self.node}* curr;
         size_t low, high, mid, i, j;
@@ -230,7 +247,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         i = low;
 
         for(j = curr->count; j > i; --j) {{
-          {self.element.move(self.element.variable("curr->elements[j]"), self.element.variable("curr->elements[j - 1]"))};
+          {self._migrate_element("curr->elements[j]", "curr->elements[j - 1]")}
         }}
         {self.element.copy(self.element.variable("curr->elements[i]"), m.element)};
         ++curr->count;
@@ -246,7 +263,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
     with self.method("int", "plant", {"target": inout(self), "element": inout(self.element)}, hidden=True, visibility="internal",
       constraint=lambda: self.element.copyable or self.element.moveable, brief="Plant a verified-absent element into the tree (internal)") as m:
       _insert = self.element.move if self.element.moveable else self.element.copy
-      m.code = f"""
+      m.code = lambda m: f"""
         {self.node}* s;
         {self.node}* curr;
         size_t low, high, mid, i, j;
@@ -307,7 +324,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         i = low;
 
         for(j = curr->count; j > i; --j) {{
-          {self.element.move(self.element.variable("curr->elements[j]"), self.element.variable("curr->elements[j - 1]"))};
+          {self._migrate_element("curr->elements[j]", "curr->elements[j - 1]")}
         }}
         {_insert(self.element.variable("curr->elements[i]"), m.element)};
         ++curr->count;
@@ -316,9 +333,11 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
       """
 
     with self.emplace as m:
+      m.constraint = lambda: self.element.emplaceable and self.element.comparable and (self.element.moveable or self.element.copyable)
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
       _temp_elem = self.element.variable("temp_elem")
       _destroy_temp = f"{self.element.destroy(_temp_elem)};" if self.element.destructible else ""
+      _destroy_moved_temp = _destroy_temp if self.element.moveable else ""
       m.code = lambda m: f"""
         {_temp_elem.definition};
         {self.node}* s;
@@ -339,8 +358,8 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
           curr->count = 1;
           curr->parent = NULL;
           for(j = 0; j < {max_children}; ++j) curr->children[j] = NULL;
-          {self.element.move(self.element.variable("curr->elements[0]"), _temp_elem)};
-          {_destroy_temp}
+          {self._migrate_element("curr->elements[0]", _temp_elem)}
+          {_destroy_moved_temp}
           target->root = curr;
           target->size = 1;
           return 1;
@@ -388,19 +407,20 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
         i = low;
 
         for(j = curr->count; j > i; --j) {{
-          {self.element.move(self.element.variable("curr->elements[j]"), self.element.variable("curr->elements[j - 1]"))};
+          {self._migrate_element("curr->elements[j]", "curr->elements[j - 1]")}
         }}
-        {self.element.move(self.element.variable("curr->elements[i]"), _temp_elem)};
-        {_destroy_temp}
+        {self._migrate_element("curr->elements[i]", _temp_elem)}
+        {_destroy_moved_temp}
         ++curr->count;
         ++target->size;
         return 1;
       """
 
     with self.remove as m:
+      m.constraint = lambda: self.element.comparable and (self.element.moveable or self.element.copyable)
       destroy_found = f"{self.element.destroy(self.element.variable('node_found->elements[idx_found]'))};" if self.element.destructible else ""
-      _destroy_vacated = lambda e: f"{self.element.destroy(self.element.variable(e))};" if self.element.destructible else ""
-      m.code = f"""
+      _destroy_vacated = lambda e: f"{self.element.destroy(self.element.variable(e))};" if (self.element.destructible and self.element.moveable) else ""
+      m.code = lambda m: f"""
         {self.node}* node;
         {self.node}* node_found = NULL;
         size_t idx_found = 0;
@@ -444,14 +464,14 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
           }}
           pred_idx = pred_node->count - 1;
           {destroy_found}
-          {self.element.move(self.element.variable("node_found->elements[idx_found]"), self.element.variable("pred_node->elements[pred_idx]"))};
+          {self._migrate_element("node_found->elements[idx_found]", "pred_node->elements[pred_idx]")}
           {_destroy_vacated("pred_node->elements[pred_idx]")}
           --pred_node->count;
           curr = pred_node;
         }} else {{
           {destroy_found}
           for(j = idx_found; j + 1 < node_found->count; ++j) {{
-            {self.element.move(self.element.variable("node_found->elements[j]"), self.element.variable("node_found->elements[j + 1]"))};
+            {self._migrate_element("node_found->elements[j]", "node_found->elements[j + 1]")}
           }}
           --node_found->count;
           /* the vacated top slot coincides with the destroyed one when the removed
@@ -470,7 +490,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
           if(k > 0 && p->children[k - 1]->count > {min_keys}) {{
             left = p->children[k - 1];
             for(j = curr->count; j > 0; --j) {{
-              {self.element.move(self.element.variable("curr->elements[j]"), self.element.variable("curr->elements[j - 1]"))};
+              {self._migrate_element("curr->elements[j]", "curr->elements[j - 1]")}
             }}
             if(!curr->is_leaf) {{
               for(j = curr->count + 1; j > 0; --j) {{
@@ -480,8 +500,8 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
               left->children[left->count] = NULL;
               if(curr->children[0]) curr->children[0]->parent = curr;
             }}
-            {self.element.move(self.element.variable("curr->elements[0]"), self.element.variable("p->elements[k - 1]"))};
-            {self.element.move(self.element.variable("p->elements[k - 1]"), self.element.variable("left->elements[left->count - 1]"))};
+            {self._migrate_element("curr->elements[0]", "p->elements[k - 1]")}
+            {self._migrate_element("p->elements[k - 1]", "left->elements[left->count - 1]")}
             ++curr->count;
             --left->count;
             {_destroy_vacated("left->elements[left->count]")}
@@ -491,15 +511,15 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
           /* Case 2: Borrow from right sibling */
           if(k < p->count && p->children[k + 1]->count > {min_keys}) {{
             right = p->children[k + 1];
-            {self.element.move(self.element.variable("curr->elements[curr->count]"), self.element.variable("p->elements[k]"))};
+            {self._migrate_element("curr->elements[curr->count]", "p->elements[k]")}
             if(!curr->is_leaf) {{
               curr->children[curr->count + 1] = right->children[0];
               right->children[0] = NULL;
               if(curr->children[curr->count + 1]) curr->children[curr->count + 1]->parent = curr;
             }}
-            {self.element.move(self.element.variable("p->elements[k]"), self.element.variable("right->elements[0]"))};
+            {self._migrate_element("p->elements[k]", "right->elements[0]")}
             for(j = 0; j + 1 < right->count; ++j) {{
-              {self.element.move(self.element.variable("right->elements[j]"), self.element.variable("right->elements[j + 1]"))};
+              {self._migrate_element("right->elements[j]", "right->elements[j + 1]")}
             }}
             if(!right->is_leaf) {{
               for(j = 0; j + 1 <= right->count; ++j) {{
@@ -516,9 +536,9 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
           /* Case 3: Merge with sibling */
           if(k > 0) {{
             left = p->children[k - 1];
-            {self.element.move(self.element.variable("left->elements[left->count]"), self.element.variable("p->elements[k - 1]"))};
+            {self._migrate_element("left->elements[left->count]", "p->elements[k - 1]")}
             for(j = 0; j < curr->count; ++j) {{
-              {self.element.move(self.element.variable("left->elements[left->count + 1 + j]"), self.element.variable("curr->elements[j]"))};
+              {self._migrate_element("left->elements[left->count + 1 + j]", "curr->elements[j]")}
             }}
             if(!curr->is_leaf) {{
               for(j = 0; j <= curr->count; ++j) {{
@@ -532,7 +552,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
               {_destroy_vacated("curr->elements[j]")}
             }}
             for(j = k - 1; j + 1 < p->count; ++j) {{
-              {self.element.move(self.element.variable("p->elements[j]"), self.element.variable("p->elements[j + 1]"))};
+              {self._migrate_element("p->elements[j]", "p->elements[j + 1]")}
             }}
             for(j = k; j < p->count; ++j) {{
               p->children[j] = p->children[j + 1];
@@ -544,9 +564,9 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
             curr = p;
           }} else {{
             right = p->children[k + 1];
-            {self.element.move(self.element.variable("curr->elements[curr->count]"), self.element.variable("p->elements[k]"))};
+            {self._migrate_element("curr->elements[curr->count]", "p->elements[k]")}
             for(j = 0; j < right->count; ++j) {{
-              {self.element.move(self.element.variable("curr->elements[curr->count + 1 + j]"), self.element.variable("right->elements[j]"))};
+              {self._migrate_element("curr->elements[curr->count + 1 + j]", "right->elements[j]")}
             }}
             if(!curr->is_leaf) {{
               for(j = 0; j <= right->count; ++j) {{
@@ -560,7 +580,7 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
               {_destroy_vacated("right->elements[j]")}
             }}
             for(j = k; j + 1 < p->count; ++j) {{
-              {self.element.move(self.element.variable("p->elements[j]"), self.element.variable("p->elements[j + 1]"))};
+              {self._migrate_element("p->elements[j]", "p->elements[j + 1]")}
             }}
             for(j = k + 1; j < p->count; ++j) {{
               p->children[j] = p->children[j + 1];
@@ -587,59 +607,6 @@ class Set(_StructRenderer, metac.set.Set, Ordered):
 
         --target->size;
         return 1;
-      """
-
-    range = self.range
-    r = range.variable("r")
-
-    with self.copy as m:
-      m.code = f"""
-        {r.definition};
-        assert(target);
-        assert(source);
-        {self.create(m.target)};
-        for({r} = {range.new(m.source)}; !{range.empty(r)}; {range.move_front(r)}) {{
-          {self.put(m.target, range.front_view(r))};
-        }}
-      """
-
-    with self.move as m:
-      m.code = f"""
-        assert(target);
-        assert(source);
-        target->root = source->root;
-        target->size = source->size;
-        {self.create(m.source)};
-      """
-
-    with self.equal as m:
-      m.code = f"""
-        {r.definition};
-        assert(left);
-        assert(right);
-        if({self.size(m.left)} == {self.size(m.right)}) {{
-          for({r} = {range.new(m.left)}; !{range.empty(r)}; {range.move_front(r)}) {{
-            if(!{self.contains(m.right, range.front_view(r))}) return 0;
-          }}
-          return 1;
-        }} else return 0;
-      """
-
-    rl = range.variable("left_r")
-    rr = range.variable("right_r")
-
-    with self.compare as m:
-      m.code = f"""
-        {rl.definition};
-        {rr.definition};
-        int order;
-        assert(left);
-        assert(right);
-        for({rl} = {range.new(m.left)}, {rr} = {range.new(m.right)}; !{range.empty(rl)} && !{range.empty(rr)}; {range.move_front(rl)}, {range.move_front(rr)}) {{
-          order = {self.element.compare(range.front_view(rl), range.front_view(rr))};
-          if(order) return order;
-        }}
-        return {range.empty(rl)} ? ({range.empty(rr)} ? 0 : -1) : +1;
       """
 
 
@@ -700,7 +667,7 @@ class Range(_Range, Bidirectional):
         @return the range covering the whole set
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -733,7 +700,7 @@ class Range(_Range, Bidirectional):
 
     with self.front as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -742,14 +709,14 @@ class Range(_Range, Bidirectional):
       """
 
     with self.front_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {front_element.bind(self.iterable.element.view_type)};
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->remaining;
@@ -784,7 +751,7 @@ class Range(_Range, Bidirectional):
 
     with self.back as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -793,14 +760,14 @@ class Range(_Range, Bidirectional):
       """
 
     with self.back_view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {back_element.bind(self.iterable.element.view_type)};
       """
 
     with self.move_back as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->remaining;

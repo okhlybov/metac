@@ -206,23 +206,25 @@ def test_scons_build_dir_scaffold():
     res = subprocess.run(["scons"], cwd=tmpdir, capture_output=True, text=True)
     assert res.returncode == 0, f"scons build failed: {res.stderr}\n{res.stdout}"
 
-    # Binary and objects must be inside build/scons
+    # Binary and objects must be inside build/scons - the object suffix is the
+    # toolchain's own: MSVC spells it .obj, the GNU-style drivers .o
     build_dir = os.path.join(tmpdir, "build", "scons")
     exe_name = "sample_scons.exe" if sys.platform == "win32" else "sample_scons"
+    obj_name = "sample_scons.obj" if sys.platform == "win32" else "sample_scons.o"
     assert os.path.exists(os.path.join(build_dir, exe_name)), f"Executable not found in {build_dir}"
-    assert os.path.exists(os.path.join(build_dir, "sample_scons.o")), "Object file not found in build/scons"
+    assert os.path.exists(os.path.join(build_dir, obj_name)), f"Object file not found in build/scons"
 
     # Root directory must be free of object files, executable, and .sconsign
     root_files = os.listdir(tmpdir)
     assert exe_name not in root_files, "Executable leaked into root directory"
-    assert "sample_scons.o" not in root_files, "Object file leaked into root directory"
+    assert obj_name not in root_files, "Object file leaked into root directory"
     assert ".sconsign.dblite" not in root_files, ".sconsign.dblite leaked into root directory"
 
     # scons -c cleanly removes targets from build/scons
     res_clean = subprocess.run(["scons", "-c"], cwd=tmpdir, capture_output=True, text=True)
     assert res_clean.returncode == 0, f"scons -c failed: {res_clean.stderr}\n{res_clean.stdout}"
     assert not os.path.exists(os.path.join(build_dir, exe_name)), "Executable not removed by scons -c"
-    assert not os.path.exists(os.path.join(build_dir, "sample_scons.o")), "Object file not removed by scons -c"
+    assert not os.path.exists(os.path.join(build_dir, obj_name)), "Object file not removed by scons -c"
 
 
 

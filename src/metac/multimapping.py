@@ -25,6 +25,32 @@ class Multimapping(_StructRenderer, Traversable, Indexable):
   def __setup__(self):
     super().__setup__()
 
+    # Clarify that Container's find_view/contains operate on multimap values (O(n) scan),
+    # while Indexable's indexed/view operate on keys.
+    self.find_view.brief = "Find value in the multimap and return constant view"
+    self.find_view.description = """
+      Performs an O(n) linear scan over the stored values (elements, not keys) and returns
+      a constant view pointing to the first match, or NULL if not found.
+
+      To look up by key, use `view` or `equal_range`.
+
+      @param[in] target the multimap to search
+      @param[in] element the value to look for
+      @return constant view of the found value, or NULL if not found
+    """
+    self.contains.brief = "Check if the multimap holds the value"
+    self.contains.description = """
+      Performs an O(n) linear scan over the stored values (elements, not keys) without
+      modifying the multimap.
+
+      In MetaC, multimap keys are indices (addressed via the `Indexable` protocol), not
+      contained elements. To test key membership, use `indexed` (or `count`).
+
+      @param[in] target the multimap to search
+      @param[in] element the value to look for
+      @return non-zero if the multimap holds a value equal to the given one
+    """
+
     valid_index = lambda: self.index.comparable or self.index.orderable
 
     self.method(self.element, "get", {"target": self, "index": self.index}, constraint=lambda: valid_index() and self.element.copyable, brief="Get copy of first element with key",

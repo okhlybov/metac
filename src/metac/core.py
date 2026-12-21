@@ -5,12 +5,14 @@ import functools
 import types
 import typing
 import inspect
+import weakref
 from metac.module import Entity, Code, SystemHeader
 from collections.abc import Iterable # substitute for missing iterable()
 
 
 _type_rxcache = [] # [ (rx, type) ]
 _type_cache = {} # { name: type }
+_composite_cache = weakref.WeakValueDictionary() # { name: Composite }
 
 
 def _type2type(obj):
@@ -25,6 +27,8 @@ def _str2type(obj):
         return type
     if obj in _type_cache:
       return _type_cache[obj]
+    if obj in _composite_cache:
+      return _composite_cache[obj]
     return Primitive(obj)
   return None
 
@@ -946,6 +950,8 @@ class _Named(Type):
     self.prefix = prefix if prefix else self.name
     self.decorator = decorator if decorator else sys.modules[__name__].decorator
     self.__attributes = set()
+    if isinstance(self, Composite) and not isinstance(self, Indirection) and self.public:
+      _composite_cache[self.name] = self
 
 
   #
@@ -1050,15 +1056,15 @@ class Primitive(_Named, _Traitful):
   def in_type(self):
     return self
 
-  @property
+  @functools.cached_property
   def out_type(self):
     return Indirection(self)
 
   @property
   def inout_type(self):
-    return Indirection(self)
+    return self.out_type
 
-  @property
+  @functools.cached_property
   def view_type(self):
     return Indirection(self, constant=True)
 
@@ -1086,7 +1092,7 @@ class Composite(_Named, _Traitful):
     with self.swap as m:
       # Exchanging the whole representations keeps both values valid - for the containers
       # this is the O(1) bookkeeping exchange regardless of the element type
-      m.code = f"""
+      m.code = lambda m: f"""
         #ifdef __POCC__
           volatile /* A workaround for the Pelles C 14.50 optimization bug */
         #endif
@@ -1098,13 +1104,17 @@ class Composite(_Named, _Traitful):
 
     # The move is derived for the types capable of manufacturing the pristine shell by the
     # default construction and exchanging the contents by swapping - the explicit move
-    # definitions of the concrete types take precedence
-    if self.default_constructible and self.swappable:
-      with self.move as m:
-        m.code = f"""
-          {self.create(m.target)};
-          {self.swap(m.target, m.source)};
-        """
+    # definitions of the concrete types take precedence. Defer the default-constructible
+    # check to constraint evaluation so a subclass redefining create() with parameters
+    # disables the derived move cleanly instead of rendering an invalid call.
+    def _derived_move(m):
+      return f"""
+        {self.create(m.target)};
+        {self.swap(m.target, m.source)};
+      """
+    with self.move as m:
+      m.code = _derived_move
+      m.constraint = lambda m=m: (self.default_constructible and self.swappable) if m.code is _derived_move else self.moveable
 
   @property
   def rvalue_type(self):
@@ -1114,21 +1124,21 @@ class Composite(_Named, _Traitful):
   def lvalue_type(self):
     return self
 
-  @property
+  @functools.cached_property
   def in_type(self):
     return Indirection(self, constant=True)
 
-  @property
+  @functools.cached_property
   def out_type(self):
     return Indirection(self)
 
   @property
   def inout_type(self):
-    return Indirection(self)
+    return self.out_type
 
   @property
   def view_type(self):
-    return Indirection(self, constant=True)
+    return self.in_type
 
 
 class _StructRenderer(_GroupRenderer):
@@ -1267,7 +1277,9 @@ class Indirection(Type):
     self.dependencies.add(self.type)
       
   def __str__(self):
-    return (f"const {self.type}" if self.constant else str(self.type)) + "*"*self.indirection
+    base = str(self.type)
+    prefix = base if (not self.constant or base.startswith("const ")) else f"const {base}" # A guard against double const injection for bare const-primitive types
+    return prefix + "*" * self.indirection
 
   #
   def constness(self, value):
@@ -1300,11 +1312,11 @@ class Indirection(Type):
   def lvalue_type(self):
     return self.type
 
-  @property
+  @functools.cached_property
   def in_type(self):
     return Indirection(self.type, constant=True)
 
-  @property
+  @functools.cached_property
   def out_type(self):
     return Indirection(self.type, indirection=2)
 
@@ -1312,7 +1324,7 @@ class Indirection(Type):
   def inout_type(self):
     return self
 
-  @property
+  @functools.cached_property
   def view_type(self):
     # A view of a pointer-backed type is the pointer itself with const data - no extra indirection
     return self.constness(True)
@@ -1534,9 +1546,23 @@ class Macro(_Parametrized):
     return "->"
 
 
+_active_defined = set()
+
+
 def _defined(operation):
-  # An operation is defined when it carries its implementation - either the macro emitter or the function body
-  return isinstance(operation, Macro) or (isinstance(operation, Function) and hasattr(operation, "code"))
+  # An operation is defined when it carries its implementation - either the macro emitter or the function body -
+  # and its constraint permits it. Guard against self-referential constraints such as Type's default
+  # `copy.constraint = lambda: self.copyable` calling back into `_defined(self.copy)`.
+  if not (isinstance(operation, Macro) or (isinstance(operation, Function) and hasattr(operation, "code"))):
+    return False
+  op_id = id(operation)
+  if op_id in _active_defined:
+    return True
+  _active_defined.add(op_id)
+  try:
+    return operation.constraint() is True
+  finally:
+    _active_defined.discard(op_id)
 
 
 #

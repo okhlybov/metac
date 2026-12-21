@@ -24,31 +24,31 @@ class _Entry(Record):
     _element = self.element.variable("target->element")
 
     with self.method(Callable.Parameter(self.element_p), ("element", "view"), {"target": self}, hidden=True, visibility="internal", brief="Get view of element (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.element.variable("target->element").bind(m.result)};
       """
 
     with self.method(Callable.Parameter(self.index_p), ("index", "view"), {"target": self}, hidden=True, visibility="internal", brief="Get view of index (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.index.variable("target->index").bind(m.result)};
       """
 
     with self.method(None, ("emplace", "index"), {"target": inout(self), "index": self.index}, hidden=True, visibility="internal", constraint=lambda: self.index.copyable, brief="Emplace index (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self.index.copy(_index, m.index)};
       """
 
     with self.method(None, ("destroy", "index"), {"target": inout(self)}, hidden=True, visibility="internal", brief="Destroy index (internal)") as m:
       if self.index.destructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           {self.index.destroy(_index)};
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
         """
       
@@ -69,12 +69,12 @@ class _Entry(Record):
 
     with self.method(None, ("destroy", "element"), {"target": inout(self)}, hidden=True, visibility="internal", brief="Destroy element (internal)") as m:
       if self.element.destructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
           {self.element.destroy(_element)};
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(target);
         """
 
@@ -103,7 +103,7 @@ class _Entry(Record):
     # stay usable over non-orderable indices
     if self.index.comparable:
       with self.equal as m:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(left);
           assert(right);
           return {self.index.equal(self.index.variable("((left)->index)"), self.index.variable("((right)->index)"))};
@@ -111,11 +111,29 @@ class _Entry(Record):
 
     if self.index.orderable:
       with self.compare as m:
-        m.code = f"""
+        m.code = lambda m: f"""
           assert(left);
           assert(right);
           return {self.index.compare(self.index.variable("((left)->index)"), self.index.variable("((right)->index)"))};
         """
+
+    # _Entry keeps hashable key-only so hash-backed maps stay usable with
+    # unhashable/opaque payloads; when the payload is unhashable, avoid calling
+    # its disabled hash operation inside the inherited Record.hash body.
+    if self.index.hashable and not self.element.hashable:
+      with self.hash as m:
+        def _hash_key_only(m):
+          state = self.hasher.state_t.variable("state")
+          target = f"({m.target.bind(self)})"
+          return f"""
+            {state.definition}; size_t result;
+            {self.hasher.create(state)};
+            {self.hasher.update(state, self.index.hash(self.index.variable(f"{target}.index")))};
+            result = {self.hasher.hash(state)};
+            {self.hasher.destroy(state)};
+            return result;
+          """
+        m.code = _hash_key_only
   
   @property
   def orderable(self):
@@ -148,6 +166,18 @@ class Range(_Range, Forward):
     self.index = iterable.index
     self.dependencies.update((self._entry, self._range))
 
+  @property
+  def comparable(self):
+    return self.index.comparable and self.element.comparable
+
+  @property
+  def orderable(self):
+    return self._set.orderable and self.element.orderable
+
+  @property
+  def hashable(self):
+    return self.index.hashable and self.element.hashable
+
   def _render_struct(self, stream, header):
     super()._render_struct(stream, header)
     stream.append(f"""
@@ -174,7 +204,7 @@ class Range(_Range, Forward):
         @return the range covering the whole mapping {order_doc}
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(iterable);
         result.range = {self._range.new(f"&{m.iterable}->set")};
@@ -182,7 +212,7 @@ class Range(_Range, Forward):
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._range.empty(_target_range)};
       """
@@ -195,7 +225,7 @@ class Range(_Range, Forward):
         @param[in] target the non-empty range to inspect
         @return a constant view of the front index
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self._entry.index_view(self._range.front_view(_target_range)).bind(self.index.view_type)};
@@ -203,7 +233,7 @@ class Range(_Range, Forward):
 
     with self.front as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -212,7 +242,7 @@ class Range(_Range, Forward):
       """
 
     with self.front_view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self._entry.element_view(self._range.front_view(_target_range)).bind(self.element.view_type)};
@@ -226,7 +256,7 @@ class Range(_Range, Forward):
         @return a copy of the front index
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -235,7 +265,7 @@ class Range(_Range, Forward):
       """
 
     with self.move_front as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         {self._range.move_front(_target_range)};
@@ -261,7 +291,7 @@ class BidirectionalRange(Range, Bidirectional):
         @param[in] target the non-empty range to inspect
         @return a constant view of the back element
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self._entry.element_view(self._range.back_view(_target_range)).bind(self.element.view_type)};
@@ -269,7 +299,7 @@ class BidirectionalRange(Range, Bidirectional):
 
     with self.back as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -285,7 +315,7 @@ class BidirectionalRange(Range, Bidirectional):
         @param[in] target the non-empty range to inspect
         @return a constant view of the back index
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self._entry.index_view(self._range.back_view(_target_range)).bind(self.index.view_type)};
@@ -299,7 +329,7 @@ class BidirectionalRange(Range, Bidirectional):
         @return a copy of the back index
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -308,7 +338,7 @@ class BidirectionalRange(Range, Bidirectional):
       """
 
     with self.move_back as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         {self._range.move_back(_target_range)};
@@ -338,6 +368,18 @@ class Mapping(_StructRenderer, Traversable, Assignable):
     # order - the knowledge is static per concrete module, never probed from the instance
     self.range = Range(self)
 
+  @property
+  def comparable(self):
+    return self.index.comparable and self.element.comparable
+
+  @property
+  def orderable(self):
+    return self._set.orderable and self.element.orderable
+
+  @property
+  def hashable(self):
+    return self.index.hashable and self.element.hashable
+
   def _render_struct(self, stream, header):
     super()._render_struct(stream, header)
     stream.append(f"""
@@ -355,45 +397,94 @@ class Mapping(_StructRenderer, Traversable, Assignable):
     _right = self._set.variable("right->set")
 
     with self.create as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._set.create(_target)};
       """
 
     with self.destroy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self._set.destroy(_target)};
       """
 
     with self.copy as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         {self._set.copy(_target, _source)};
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         {self._set.move(_target, _source)};
       """
 
+    # Equality and ordering must inspect values as well as keys to stay consistent
+    # with hash (which hashes the full key-value entry via Record.hash). The backend
+    # set intentionally keeps key-only entry comparison for lookup semantics, so
+    # delegating equal/compare directly to _set would silently ignore value differences.
     with self.equal as m:
-      m.code = lambda m: f"""
-        assert(left);
-        assert(right);
-        return {self._set.equal(_left, _right)};
-      """
+      def _equal(m):
+        if self._set.orderable:
+          rl = self.range.variable("left_r")
+          rr = self.range.variable("right_r")
+          return f"""
+            {rl.definition};
+            {rr.definition};
+            assert(left);
+            assert(right);
+            if(left == right) return 1;
+            if({self.size(m.left)} != {self.size(m.right)}) return 0;
+            for({rl} = {self.range.new(m.left)}, {rr} = {self.range.new(m.right)}; !{self.range.empty(rl)} && !{self.range.empty(rr)}; {self.range.move_front(rl)}, {self.range.move_front(rr)}) {{
+              if(!{self.index.equal(self.range.index_front_view(rl), self.range.index_front_view(rr))}) return 0;
+              if(!{self.element.equal(self.range.front_view(rl), self.range.front_view(rr))}) return 0;
+            }}
+            return 1;
+          """
+        r = self.range.variable("r")
+        val = self.element.view_type.variable("val")
+        return f"""
+          {r.definition};
+          {val.definition};
+          assert(left);
+          assert(right);
+          if(left == right) return 1;
+          if({self.size(m.left)} != {self.size(m.right)}) return 0;
+          for({r} = {self.range.new(m.left)}; !{self.range.empty(r)}; {self.range.move_front(r)}) {{
+            {val} = ({val.type}){self.view(m.right, self.range.index_front_view(r))};
+            if(!{val}) return 0;
+            if(!{self.element.equal(self.range.front_view(r), val)}) return 0;
+          }}
+          return 1;
+        """
+      m.code = _equal
 
     if self.orderable:
       with self.compare as m:
-        m.code = lambda m: f"""
-          assert(left);
-          assert(right);
-          return {self._set.compare(_left, _right)};
-        """
+        def _compare(m):
+          rl = self.range.variable("left_r")
+          rr = self.range.variable("right_r")
+          return f"""
+            {rl.definition};
+            {rr.definition};
+            int order;
+            assert(left);
+            assert(right);
+            if(left == right) return 0;
+            for({rl} = {self.range.new(m.left)}, {rr} = {self.range.new(m.right)}; !{self.range.empty(rl)} && !{self.range.empty(rr)}; {self.range.move_front(rl)}, {self.range.move_front(rr)}) {{
+              order = {self.index.compare(self.range.index_front_view(rl), self.range.index_front_view(rr))};
+              if(order) return order;
+              order = {self.element.compare(self.range.front_view(rl), self.range.front_view(rr))};
+              if(order) return order;
+            }}
+            return {self.range.empty(rl)} ? ({self.range.empty(rr)} ? 0 : -1) : +1;
+          """
+        m.code = _compare
 
     with self.hash as m:
       m.code = lambda m: f"""
@@ -402,22 +493,50 @@ class Mapping(_StructRenderer, Traversable, Assignable):
       """
 
     with self.empty as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._set.empty(_target)};
       """
 
     with self.size as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self._set.size(_target)};
       """
+
+    # Clarify that Container's find_view/contains operate on map values (O(n) scan),
+    # while Indexable's indexed/view operate on keys.
+    self.find_view.brief = "Find value in the map and return constant view"
+    self.find_view.description = """
+      Performs an O(n) linear scan over the stored values (elements, not keys) and returns
+      a constant view pointing to the first match, or NULL if not found.
+
+      To look up by key, use `view` (expected O(1) for hash-based maps, O(log n) for
+      ordered maps).
+
+      @param[in] target the map to search
+      @param[in] element the value to look for
+      @return constant view of the found value, or NULL if not found
+    """
+    self.contains.brief = "Check if the map holds the value"
+    self.contains.description = """
+      Performs an O(n) linear scan over the stored values (elements, not keys) without
+      modifying the map.
+
+      In MetaC, map keys are indices (addressed via the `Indexable` protocol), not
+      contained elements. To test key membership, use `indexed` (expected O(1) for
+      hash-based maps, O(log n) for ordered maps).
+
+      @param[in] target the map to search
+      @param[in] element the value to look for
+      @return non-zero if the map holds a value equal to the given one
+    """
 
     set = self._set
     entry = set.element
 
     with self.indexed as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         return {self.view(m.target, m.index)} != NULL;
       """
@@ -425,7 +544,7 @@ class Mapping(_StructRenderer, Traversable, Assignable):
     with self.get as m:
       _element_p = entry.element_p.variable("element_p")
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m: f"""
         {_element_p.definition};
         {result.definition};
         assert(target);
@@ -437,7 +556,9 @@ class Mapping(_StructRenderer, Traversable, Assignable):
 
     _entry = entry.variable("entry")
 
-    with self.method("int", "remove", {"target": inout(self), "index": self.index}, brief="Remove entry with specified index",
+    with self.method("int", "remove", {"target": inout(self), "index": self.index},
+      constraint=lambda: self.index.copyable and set.remove.active,
+      brief="Remove entry with specified index",
       description="""
         Removes the key-value entry associated with `index` from the map, if present.
 
@@ -445,7 +566,7 @@ class Mapping(_StructRenderer, Traversable, Assignable):
         @param[in] index the key to remove
         @return 1 if an entry was removed, 0 if not found
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         {_entry.definition};
         int removed;
         assert(target);

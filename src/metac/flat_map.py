@@ -33,7 +33,7 @@ class Map(Mapping, Ordered):
 
   @property
   def orderable(self):
-    return True
+    return self._set.orderable and self.element.orderable
 
   def __setup__(self):
     super().__setup__()
@@ -61,36 +61,38 @@ class Map(Mapping, Ordered):
         @param[in] target the map to query
         @return the current capacity
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {self._set.capacity(_target)};
       """
 
-    with self.method(None, "reserve", {"target": inout(self), "capacity": std.size_t}, brief="Reserve storage capacity",
+    with self.method(None, "reserve", {"target": inout(self), "capacity": std.size_t},
+      constraint=lambda: self._set.reserve.active, brief="Reserve storage capacity",
       description="""
         Ensures the map has allocated storage for at least the given number of entries.
 
         @param[in,out] target the map to expand
         @param[in] capacity the minimum capacity to reserve
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self._set.reserve(_target, m.capacity)};
       """
 
-    with self.method(None, "compact", {"target": inout(self)}, brief="Compact storage to fit current size",
+    with self.method(None, "compact", {"target": inout(self)},
+      constraint=lambda: self._set.compact.active, brief="Compact storage to fit current size",
       description="""
         Reduces the allocated capacity to match the current number of entries.
 
         @param[in,out] target the map to compact
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self._set.compact(_target)};
       """
 
     with self.view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t low, high, mid;
         int order;
         assert(target);
@@ -109,7 +111,7 @@ class Map(Mapping, Ordered):
     with self.set as m:
       # The probe loop terminates with low at the exact insertion position - the
       # entry is planted right there instead of re-searching through the set's put
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t low, high, mid;
         int order;
         {_entry.definition};
@@ -135,7 +137,7 @@ class Map(Mapping, Ordered):
 
     with self.emplace as m:
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t low, high, mid;
         int order;
         {_entry.definition};
@@ -151,7 +153,7 @@ class Map(Mapping, Ordered):
         }}
         {entry.emplace_index(_entry, m.index)};
         {entry.create_element(_entry, *create_args)};
-        {set.move_at(_target, "low", _entry)};
+        {set.move_at(_target, "low", _entry) if entry.moveable else set.insert_at(_target, "low", _entry)};
         {entry.destroy_element(_entry)};
         {entry.destroy_index(_entry)};
         return 1;

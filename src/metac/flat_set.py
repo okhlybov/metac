@@ -27,18 +27,21 @@ class Set(metac.flat_sets.Set, metac.set.Set):
 
     with self.put as m:
       m.references.add(self.lower_bound)
-      pos_code = f"""
-        size_t pos, i;
-        assert(target);
-        pos = {self.lower_bound(m.target, m.element)};
-        if(pos < target->size && !{self.element.compare(self._element(m.target, "pos"), m.element)}) {{
-          return 0;
-        }}
-      """
-      m.code = self._insert_at_code(pos_code, "pos", m.element)
+      def _put_code(m):
+        pos_code = f"""
+          size_t pos, i;
+          assert(target);
+          pos = {self.lower_bound(m.target, m.element)};
+          if(pos < target->size && !{self.element.compare(self._element(m.target, "pos"), m.element)}) {{
+            return 0;
+          }}
+        """
+        return self._insert_at_code(pos_code, "pos", m.element)
+      m.code = _put_code
 
     with self.emplace as m:
       m.references.add(self.lower_bound)
+      m.constraint = lambda: self.element.emplaceable and self.element.comparable and (self.element.moveable or self.element.copyable)
       def _emplace_code(m):
         create_args = [getattr(m, name) for name in self.element.constructor_parameters]
         _temp_elem = self.element.variable("temp_elem")
@@ -63,7 +66,7 @@ class Set(metac.flat_sets.Set, metac.set.Set):
     # sparing the deep copy and admitting the moveable-but-not-copyable elements
     with self.method("int", ("insert", "at"), {"target": inout(self), "pos": std.size_t, "element": self.element}, hidden=True, visibility="internal",
       constraint=lambda: self.element.copyable, brief="Insert the verified-absent element at the position (internal)") as m:
-      m.code = self._insert_at_code(f"""
+      m.code = lambda m: self._insert_at_code(f"""
         size_t i;
         assert(target);
         assert(pos <= target->size);
@@ -71,7 +74,7 @@ class Set(metac.flat_sets.Set, metac.set.Set):
 
     with self.method("int", ("move", "at"), {"target": inout(self), "pos": std.size_t, "element": inout(self.element)}, hidden=True, visibility="internal",
       constraint=lambda: self.element.moveable, brief="Move the verified-absent element into the position (internal)") as m:
-      m.code = self._move_at_code(f"""
+      m.code = lambda m: self._move_at_code(f"""
         size_t i;
         assert(target);
         assert(pos <= target->size);

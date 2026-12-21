@@ -48,7 +48,7 @@ class Map(Mapping, Hashed):
     _target = self._set.variable("target->set")
 
     with self.view as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t bucket;
         {n.definition};
         assert(target);
@@ -61,7 +61,7 @@ class Map(Mapping, Hashed):
       """
 
     with self.set as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t bucket;
         {n.definition};
         assert(target);
@@ -85,7 +85,7 @@ class Map(Mapping, Hashed):
 
     with self.emplace as m:
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t bucket;
         {n.definition};
         assert(target);

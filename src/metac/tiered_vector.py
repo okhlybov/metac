@@ -51,32 +51,32 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
     """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size;
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->size == 0;
       """
 
     with self.create as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         target->chunks = NULL;
         target->chunk_count = target->chunk_capacity = target->size = 0;
       """
 
     with self.indexed as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return {m.index} < target->size;
       """
 
     with self.method(None, "extend", {"target": inout(self)}, hidden=True, visibility="internal", brief="Extend chunk table if needed (internal)") as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         {self._chunk_pp} chunks;
         assert(target);
@@ -97,7 +97,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
 
     with self.destroy as m:
       if self.element.destructible:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           if(target->chunks) {{
@@ -111,7 +111,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
           }}
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           if(target->chunks) {{
@@ -162,7 +162,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in,out] target the vector to add to
       """) as m:
       create_args = [getattr(m, name) for name in self.element.constructor_parameters]
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         {self.extend(m.target)};
         {self.element.create(self.element.variable(f"target->chunks[target->size >> {self.chunk_shift}][target->size & {self.chunk_mask}]"), *create_args)};
@@ -180,7 +180,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @return the removed back element
       """) as m:
       result = m.result.variable("result")
-      m.code = f"""
+      m.code = lambda m, result=result: f"""
         {result.definition};
         assert(target);
         assert(!{self.empty(m.target)});
@@ -190,7 +190,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """
 
     with self.put as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         {self.push(m.target, m.element)};
         return 1;
@@ -248,7 +248,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in,out] target the vector to resize
         @param[in] size the new number of elements - the tail is destroyed when shrinking and default-initialized when growing
       """) as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         size_t needed;
         assert(target);
@@ -283,7 +283,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
     # FIXME explicit casting here and there in the respective Range type is a kind of hack to deal with double pointer types
     # Normally Pointer type should be responsible for handling the per-indirection constness flags
     with self.view as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert({self.indexed(m.target, m.index)});
         return {self.element.variable(f"target->chunks[{m.index} >> {self.chunk_shift}][{m.index} & {self.chunk_mask}]").bind(m.result)};
@@ -321,7 +321,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """) as m:
       if self.element.zero_initializable:
         # The chunked zeroed allocation is the default initialization - no per element operations
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index, needed;
           assert(target);
           if({m.size} > 0) {{
@@ -338,7 +338,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
           }}
         """
       else:
-        m.code = f"""
+        m.code = lambda m: f"""
           size_t index;
           assert(target);
           {self.create(m.target)};
@@ -373,9 +373,10 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
       """
 
     with self.move as m:
-      m.code = f"""
+      m.code = lambda m: f"""
         assert(target);
         assert(source);
+        if(target == source) return;
         target->chunks = source->chunks;
         target->chunk_count = source->chunk_count;
         target->chunk_capacity = source->chunk_capacity;
@@ -394,7 +395,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
           {self.element.destroy(self.element.variable(f"target->chunks[index >> {self.chunk_shift}][index & {self.chunk_mask}]"))};
         }}
       """ if self.element.destructible else ""
-      m.code = f"""
+      m.code = lambda m: f"""
         size_t index;
         assert(target);
         if(target->chunks) {{
@@ -435,7 +436,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in] target the vector to read from
         @return a constant view of the first element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self.view(m.target, 0)};
@@ -466,7 +467,7 @@ class Vector(_StructRenderer, Assignable, Sortable, Sequential, Insertable):
         @param[in] target the vector to read from
         @return a constant view of the last element
       """) as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         return {self.view(m.target, "target->size - 1")};
@@ -513,7 +514,7 @@ class Range(_Range, DirectAccess):
         @return the range covering the whole vector
       """) as m:
       result = m.result.variable("result")
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         {result.definition};
         assert(iterable);
         result.iterable = iterable;
@@ -523,7 +524,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.empty as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         return target->front >= target->back;
       """
@@ -543,7 +544,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_front as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         ++target->front;
@@ -564,7 +565,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.move_back as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(!{self.empty(m.target)});
         --target->back;
@@ -583,7 +584,7 @@ class Range(_Range, DirectAccess):
       """
 
     with self.size as m:
-      m.inline_code = f"""
+      m.inline_code = lambda m: f"""
         assert(target);
         assert(target->back >= target->front);
         return target->back - target->front;

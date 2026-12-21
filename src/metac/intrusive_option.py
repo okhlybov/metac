@@ -74,6 +74,9 @@ class Option(_AliasRenderer, _Option):
     # The element storage is the whole value of the intrusive optional
     return e
 
+  def _assert_engaged(self, expr):
+    return f"assert({self._engaged(expr)});"
+
   def render_declarations(self, stream, header):
     super().render_declarations(stream, header)
     if header:
