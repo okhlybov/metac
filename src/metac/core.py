@@ -986,6 +986,13 @@ class _Named(Type):
   def method_from(self, identifier, *args, attribute=None, **kwargs):
     m = getattr(self, attribute := self._decorate_attribute(attribute if attribute else identifier))
     return self.method(m._result, identifier, m._parameters, *args, constraint=m.constraint, attribute=attribute, type=self, **{**m._forward_kwargs, **kwargs})
+
+  #
+  def field_setter(self, name):
+    # The operation replacing the contents of the named field with a value: the
+    # types generating the accessors name it following the house set_<field> spelling
+    x = getattr(self, "set_" + str(name), None)
+    return x if isinstance(x, Callable) else None
   
   #
   def decorate(self, *args, **kwargs):
@@ -1181,6 +1188,15 @@ class Statement:
     return self.contents
 
 
+# The placeholder for a statement a block-bound variable has already emitted in
+# place: spelling it in text would duplicate or displace the statement, so the
+# conversion is an error - the function-style call renders the same operation as text
+class _Emitted(Statement):
+
+  def __str__(self):
+    raise ValueError("the operation is already emitted into its block - use the function-style call to render it as text")
+
+
 def _indirection(obj):
   return t.indirection if isinstance(t := _type(obj), Indirection) else 0
 
@@ -1240,12 +1256,46 @@ class CharacterLiteral(Literal):
     super().__init__("char", f"'{str(value)[0]}'")
 
 
-# Class for representing the C variable
+def _operable(type):
+  # Whether the type carries the operations of its own as opposed to a bare
+  # pointer spelling wrapping another type
+  return any(isinstance(x, (Function, Macro)) for x in vars(type).values())
+
+
+def _subject(type):
+  # The operations belong to the value type: a pointer-spelled lvalue which is
+  # not a type of its own (a by-reference parameter, a plain pointer variable)
+  # exposes the operations of its base
+  t = _type(type)
+  return t.type if isinstance(t, Indirection) and not _operable(t) else t
+
+
+def _leading(operation, subject):
+  # The operation acts on the value when its leading formal parameter addresses
+  # it: the type spelled bare or wrapped into a parameter kind, or the pointer to
+  # the handle of a reference type
+  types = getattr(operation, "_parameters", None)
+  if not types:
+    return False
+  t = next(iter(types.values()))
+  if isinstance(t, Callable.Parameter):
+    t = t.type
+  return t is subject or getattr(t, "origin", None) is subject
+
+
+# Class for representing the C variable - the generation-time stand-in for a C
+# object, the instance: the operations of its type are reachable as the bound
+# methods and the fields the type declares as the nested instances
 class Variable(Value):
-  
-  def __init__(self, type, name, *args, **kwargs):
+
+  def __init__(self, type, name, *args, subject=None, **kwargs):
     super().__init__(type, *args, **kwargs)
     self.name = str(name)
+    if subject is not None:
+      self.subject = subject # The type whose operations the variable exposes when it differs from the lvalue type
+    # The statement sink receiving the void operations invoked on the variable -
+    # set last: the assignment to a field is recognized on a fully built variable alone
+    self.block = None
 
   def bind(self, type):
     i = _indifference(self.type, type)
@@ -1256,10 +1306,250 @@ class Variable(Value):
   @property
   def definition(self):
     return f"{self.type} {self.name}"
+
+  def subject_type(self):
+    # The type whose operations the variable exposes: the lvalue type itself or,
+    # for a pointer-spelled lvalue, its base - resolved on the first use so the
+    # variables never dispatched pay nothing for it
+    subject = self.__dict__.get("subject")
+    if subject is None:
+      subject = self.__dict__["subject"] = _subject(self.type)
+    return subject
+
+  def _operation(self, type, name, receiver=None):
+    # The operation of the type acting on this value: bound when its leading
+    # parameter addresses the value, passed through as is otherwise; the nested
+    # types are passed through as well
+    if name in vars(type):
+      x = getattr(type, name)
+      if isinstance(x, Callable):
+        return _Bound(x, self if receiver is None else receiver) if _leading(x, type) else x
+      if isinstance(x, Type):
+        return x
+    return None
+
+  def _member(self, type, name):
+    # A field is the nested instance spelled over the member access on this
+    # value: the dot for the struct lvalue, the arrow for the pointer to it; a
+    # field of a field extends the member chain - a postfix expression of its own
+    # needs no parenthesizing, unlike an arbitrary spelling of the parent
+    depth = _indirection(self.type)
+    chain = self.__dict__.get("_Variable__member") or self.name.isidentifier()
+    if depth == 0:
+      spelling = f"{self.name}.{name}" if chain else f"({self}).{name}"
+    else:
+      pointer = self.name if depth == 1 else f"({'*' * (depth - 1)}{self.name})"
+      spelling = f"{pointer}->{name}" if chain else f"({'*' * depth}{self}).{name}"
+    x = _type(type).variable(spelling)
+    x.block = self.block
+    x.__dict__["_Variable__member"] = True
+    return x
+
+  def __getattr__(self, name):
+    # Only the attributes missing from the regular lookup land here - the own
+    # attributes are served above; the interpreter protocol probes spell dunders
+    # and never reach the type
+    if name.startswith("__"):
+      raise AttributeError(f"{type(self).__name__} object has no attribute {name!r}")
+    subject = self.subject_type()
+    x = self._operation(subject, name)
+    if x is None and isinstance(subject, Indirection) and name not in vars(subject):
+      # A reference handle carries no operation of its own: the operations of the
+      # type it references act on the referenced value
+      receiver = subject.type.variable(f"(*{self})")
+      receiver.block = self.block
+      x = self._operation(subject.type, name, receiver)
+    if x is None:
+      fields = getattr(subject, "fields", None)
+      if fields is not None and name in fields:
+        return self._member(fields[name], name)
+      raise AttributeError(f"{subject} exposes neither an operation nor a field named {name!r}")
+    return x
+
+  def __setattr__(self, name, value):
+    # Assigning to a field replaces its contents - recognized on a fully built
+    # variable alone so the own attributes set during the construction are never
+    # mistaken for the fields of the same spelling
+    if "block" in self.__dict__ and name not in self.__dict__:
+      subject = self.subject_type()
+      fields = getattr(subject, "fields", None)
+      if fields is not None and name in fields:
+        return self._assign(subject, _type(fields[name]), name, value)
+    super().__setattr__(name, value)
+
+  def _store(self, value):
+    # Stores the value into this uninitialized slot: the expression-realized
+    # types assign their copies inline, a bare pointer slot takes the plain
+    # assignment, the composite values are copy constructed
+    type = self.type
+    copy = getattr(type, "copy", None)
+    if isinstance(copy, Macro):
+      return copy(self, value)
+    if isinstance(type, Indirection) and not _operable(type):
+      return Statement(f"({self}) = ({_value(value)})")
+    if copy is None:
+      raise ValueError(f"{type} carries no copy operation")
+    return copy(self, value)
+
+  def _assign(self, subject, type, name, value):
+    # The assignment goes through the setter when the type provides one - it
+    # destroys the previous contents and guards the self-aliasing. The field
+    # holds a live value, so without the setter only the trivially assignable
+    # fields accept the plain store - a composite would have its previous
+    # value leaked by the bare copy construction
+    if self.block is None:
+      raise TypeError(f"assignment to the field {name} of {self} needs a statement sink - bind the variable to a block first")
+    setter = subject.field_setter(name)
+    if setter is not None and setter.active:
+      statement = setter(self, value)
+    elif _trivial(type):
+      statement = self._member(type, name)._store(value)
+    else:
+      raise TraitError(f"cannot assign to the field {name} of type {type} - no setter and no plain copy, destroy and copy the field explicitly")
+    self.block.append(statement)
   
   def __str__(self):
     return self.name
   
+
+def _trivial(type):
+  # Whether a value of the type is replaced by the plain assignment alone: the
+  # expression-realized types assign their copies inline, a bare pointer slot
+  # carries no operations of its own
+  return isinstance(getattr(type, "copy", None), Macro) or (isinstance(type, Indirection) and not _operable(type))
+
+
+# The type operation with its leading parameter bound to the variable: the
+# invocation renders the very same statement or expression the function-style
+# call does with the variable passed as the first argument
+class _Bound:
+
+  def __init__(self, operation, variable):
+    self.operation = operation
+    self.variable = variable
+
+  def __call__(self, *arguments):
+    result = self.operation(self.variable, *arguments)
+    block = self.variable.block
+    if block is not None and isinstance(result, Statement) and not isinstance(result, Expression):
+      # A void operation on a block-bound variable is a statement - it is emitted
+      # in place, at the point of the call
+      block.append(result)
+      return _Emitted(str())
+    return result
+
+
+def _terminated(text):
+  # Whether a hand-written statement carries its own terminator: a block opener
+  # or closer, a preprocessor line, a label or an already closed statement needs
+  # no semicolon
+  text = text.rstrip()
+  return not text or text.endswith((";", "{", "}", ":")) or text.lstrip().startswith("#")
+
+
+# The statement sink: collects the statements the bound variables emit along with
+# the text added by hand, the local declarations hoisted to the top of the block
+# as ANSI C demands; renders as the block contents ready for a function body or
+# a test unit
+class Block(Statement):
+
+  def __init__(self, *variables, indent="  ", **kwargs):
+    super().__init__(str(), **kwargs)
+    self.declarations = []
+    self.statements = []
+    self.indent = indent
+    self.names = set()
+    self.bind(*variables)
+
+  def bind(self, *variables):
+    # Routes the void operations of the variables to this block - a function
+    # stands for its formal parameters; the names are reserved so the generated
+    # locals never shadow them
+    for x in variables:
+      for v in (x.arguments if isinstance(x, Function) else (x,)):
+        v.block = self
+        self.names.add(v.name)
+    return self
+
+  def declare(self, *definitions):
+    # Hoists the hand-written declarations to the top of the block
+    self.declarations.extend(str(x) for x in definitions)
+    return self
+
+  def local(self, type, name=None, init=None):
+    # Declares a local of the type and returns it bound to this block; the name
+    # is derived from the type spelling when not given. The initializer is
+    # rendered as the part of the declaration while the block holds no
+    # statements yet - afterwards ANSI C would evaluate it ahead of them, so the
+    # plain declaration is hoisted instead and the value is assigned in place
+    type = _type(type)
+    if name is None:
+      name = self._unique(type)
+    else:
+      self.names.add(str(name))
+    x = type.variable(name)
+    if init is None or self.statements:
+      self.declarations.append(x.definition)
+    else:
+      self.declarations.append(f"{x.type} {x.name} = {init}")
+    self.bind(x)
+    if init is not None and self.statements:
+      try:
+        statement = x._store(init)
+      except ValueError as e:
+        raise TraitError(f"cannot initialize the local {x} of type {type} in place from {init}: {e} - declare it before the first statement of the block") from e
+      self.append(statement)
+    return x
+
+  def _unique(self, type):
+    # The numbered spelling of the type: a bare type name is often a keyword
+    base = "_".join(_spelling_words(type))
+    n = 1
+    while (name := f"{base}_{n}") in self.names:
+      n += 1
+    self.names.add(name)
+    return name
+
+  def append(self, *statements):
+    # Adds the statements: the already emitted ones are skipped, the bare text
+    # gets its semicolon unless it carries a terminator of its own
+    for x in statements:
+      if isinstance(x, _Emitted):
+        continue
+      text = str(x).strip()
+      if "\n" in text:
+        # A multi-line statement is authored nested into the Python source
+        # indentation - the common prefix is normalized away just like the
+        # descriptions are, the braces nest the lines from there
+        text = textwrap.dedent(text)
+      if text and not _terminated(text):
+        text += ";"
+      if text:
+        self.statements.append(text)
+    return self
+
+  def __iadd__(self, statements):
+    # The augmented assignment delivers a comma list as a single tuple
+    return self.append(*(statements if isinstance(statements, (tuple, list)) else (statements,)))
+
+  def __str__(self):
+    if not self.declarations and not self.statements:
+      return str()
+    lines = [x if x.rstrip().endswith(";") else x + ";" for x in self.declarations]
+    # The hand-written braces nest the lines the way the compiler would see them:
+    # an opener indents what follows it, a closer is printed at the outer level
+    # and undoes the indentation
+    out = []
+    depth = 0
+    for x in lines + self.statements:
+      for line in x.split("\n"):
+        if line.lstrip().startswith("}"):
+          depth -= 1
+        out.append(textwrap.indent(line, self.indent * (depth + 1)))
+        if line.rstrip().endswith("{"):
+          depth += 1
+    return "\n" + "\n".join(out) + "\n"
+
 
 #
 class Indirection(Type):
@@ -1274,6 +1564,7 @@ class Indirection(Type):
       self.type = t
       self.indirection = indirection
       self.constant = True if constant is True else False
+    self.origin = t # The type the indirection is built over - kept through the collapse of the nested indirections
     self.dependencies.add(self.type)
       
   def __str__(self):
@@ -1292,8 +1583,9 @@ class Indirection(Type):
   class Variable(Variable):
 
     def __init__(self, obj, name):
-    # It makes little to no sense to define variable of const type so drop constness qualifier if it is set
-      super().__init__(obj.constness(False), name)
+      # It makes little to no sense to define variable of const type so drop constness qualifier if it is set.
+      # The handle types (the references) stay the subjects of their variables - the constness-dropped copy is not
+      super().__init__(obj.constness(False), name, subject=obj if _operable(obj) else None)
 
     @property
     def definition(self):

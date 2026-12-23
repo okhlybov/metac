@@ -108,6 +108,35 @@ size_t T_hash  (const T* target);                 /* when hashable     */
 
 plus the container-specific operations (`set`/`get`/`view`/`contains` for sequences and sets, `put`/`remove` for sets, `get`/`set`/`view`/`indexed` for maps, `empty`/`size`, forward ranges for iteration, …).
 
+### Object-style access from the generator
+
+A variable of a generated type is also an *instance* handled in the object style from the generator code — the operations of its type are reachable as bound methods and the fields the type declares as nested values. Nothing of it survives into C: an instance is a plain C variable and an operation a plain C function call, exactly as before (snake_case style in this document):
+
+```python
+point = Record("point", {"x": "int", "y": "double"})
+p = point.variable("p")
+
+p.create()      # point_create(&p)
+p.set_x(5)      # point_set_x(&p, 5)
+p.get_x()       # point_x(&p)         - an expression, like p.equal(q) or p.hash()
+p.x             # p.x                 - a field is a nested value: p.x.copy(other), p.f.g
+```
+
+A `Block` is where the rendered statements go so that a function body or a test reads as a sequence of operations instead of a template string. The locals declared through the block are bound to it: their void operations are emitted in place, the declarations are hoisted to the top of the block as ANSI C demands, and assigning to a field routes through the setter of the type:
+
+```python
+with self.method(None, "reset", {"target": inout(self)}) as m:
+  def _reset(m):
+    b = Block(m)                   # the formal parameters are bound to the block
+    scratch = b.local(point)       # point point_1;
+    scratch.create()               # point_create(&point_1);
+    m.target.x = scratch.get_x()   # point_set_x(target, point_x(&point_1));
+    return b
+  m.code = _reset
+```
+
+Custom types expose their fields the same way by declaring them as a mapping the way `Record` does: `self.fields = {"data": "int*", "size": "int"}`.
+
 ## Tutorial: a complete project, end to end
 
 Let's build a small but real program — a sensor log that accumulates readings into a **list of ints**, aggregates them and drains them — from an empty directory to a running binary.

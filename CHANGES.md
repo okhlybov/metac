@@ -1,5 +1,7 @@
 #
 
+- Object-style access to the type instances from the generator code: the bound operations and the fields.
+- Statement blocks for authoring the function bodies and the tests in the object style.
 - Extensive property caching for massive generation speedup.
 - Fast shutdown bypassing CPython's memory reclamation.
 - C++ -style types parametrization.
