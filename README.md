@@ -22,7 +22,7 @@ C is notorious for its complete lack of complex data types in the standard libra
 
 `metac` takes a fourth road: containers are written once against a strict value-semantics protocol, and the generator stamps out the exact C code that would have otherwise written manually (arguably better), with none of the macro or `void*` compromises.
 
-- **Zero dependencies:** generated code targets strict ANSI C and requires nothing beyond the C standard library — just #include the header and compile the generated sources along with consuming code.
+- **Zero dependencies:** generated code targets strict ANSI C (C89/C90) — with explicit C99+ features only when requested (e.g. `_Complex` or `<stdint.h>` types) — and requires nothing beyond the C standard library: just #include the header and compile the generated sources along with consuming code.
 
 - **Build-system native:** provides CMake, SCons, and Meson integrations that automatically re-run the generator whenever definitions change, so specialized code never goes stale.
 
@@ -191,7 +191,7 @@ Re-running a scaffolder into an existing project without flags reports an error 
 python -m metac.cmake readings --upgrade   # refresh support files, keep your code
 ```
 
-The project name doubles as the module name: `readings.py` will generate `readings_auto.h` / `readings_auto.c`, and CMake will build them as the `readings-auto` library your executable links against.
+The project name doubles as the module name: `readings.py` will generate `readings_auto.h` / `readings_auto.c`, and CMake will build them as the `readings-metac` library your executable links against.
 
 ### 3. Define the container
 
@@ -308,7 +308,7 @@ consumed 23
 
 - Running `readings.py` rendered `readings_auto.h` / `readings_auto.c` — plain C, no runtime — plus `readings.cmake` and `readings.state` (digests of what was generated).
 - `add_metac_module()` in `CMakeLists.txt` registered the generator as a proper build step: it re-runs `readings.py` whenever the definitions change, so generated code never goes stale.
-- `readings-auto` is an object library; your executable just links it and includes the header.
+- `readings-metac` is an object library; your executable just links it and includes the header.
 - The workflow from here: add more types to the module (a `Map` for calibration constants, an intrusive hash set for deduplication, a `Record` for readings with timestamps, …), rerun the build, and use the generated functions — nothing else in your C code changes.
 
 ## Principles
@@ -379,7 +379,7 @@ add_metac_module(
   COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mymodule.py mymodule
 )
 
-target_link_libraries(myapp mymodule-auto)   # header + generated sources
+target_link_libraries(myapp mymodule-metac)   # header + generated sources
 ```
 
 The module bootstraps itself on first configure and re-runs the generator only when `mymodule.py` (or its stated dependencies) change. See `test/CMakeLists.txt` for a working example.

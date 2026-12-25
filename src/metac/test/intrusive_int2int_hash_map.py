@@ -73,7 +73,7 @@ x.unit(f"{type.range}(): traverse map", f"""
     int mask = 0;
     for({r} = {range.new(t)}; !{range.empty(r)}; {range.move_front(r)}) {{
       TEST_EQUAL( *{range.front_view(r)}, -*{range.index_front_view(r)} );
-      mask |= 1 << *{range.index_front_view(r)};
+      mask |= 1u << *{range.index_front_view(r)};
     }}
     TEST_EQUAL( mask, 0xFFFF );
   }}

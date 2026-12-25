@@ -118,7 +118,7 @@ x.unit(f"{range}(): traverse !empty map", f"""
   for(i = 0; i < 32; ++i) {type.set(t, "i", "i")};
   TEST_EQUAL( {type.size(t)}, 32 );
   for({r} = {range.new(t)}; !{range.empty(r)}; {range.move_front(r)}) {{
-    mask |= 1 << {range.front(r)};
+    mask |= 1u << {range.front(r)};
   }}
   TEST_EQUAL( mask, 0xFFFFFFFF );
 """)

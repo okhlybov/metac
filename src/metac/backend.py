@@ -4,6 +4,19 @@ import sys
 
 
 _fast_exit_installed = False
+_fast_exit_code = None
+
+
+def _record_exit(exc_type, exc_value):
+  """Record the exit code from an exception propagating out of a build context."""
+  global _fast_exit_code
+  if exc_type is None:
+    return
+  if issubclass(exc_type, SystemExit):
+    code = getattr(exc_value, "code", 0)
+    _fast_exit_code = code if isinstance(code, int) else (0 if code is None else 1)
+  else:
+    _fast_exit_code = 1
 
 
 def fast_exit():
@@ -15,18 +28,17 @@ def fast_exit():
     return
   _fast_exit_installed = True
 
-  exit_code = None
   orig_exit = sys.exit
   orig_excepthook = sys.excepthook
 
   def tracked_exit(code=0):
-    nonlocal exit_code
-    exit_code = code if isinstance(code, int) else (0 if code is None else 1)
+    global _fast_exit_code
+    _fast_exit_code = code if isinstance(code, int) else (0 if code is None else 1)
     orig_exit(code)
 
   def tracked_excepthook(exc_type, exc_value, traceback):
-    nonlocal exit_code
-    exit_code = 1
+    global _fast_exit_code
+    _fast_exit_code = 1
     orig_excepthook(exc_type, exc_value, traceback)
 
   sys.exit = tracked_exit
@@ -38,7 +50,7 @@ def fast_exit():
       sys.stdout.flush()
       sys.stderr.flush()
     finally:
-      os._exit(0 if exit_code is None else exit_code)
+      os._exit(0 if _fast_exit_code is None else _fast_exit_code)
 
 
 # The build backend registry: the backend name is mapped to the module and

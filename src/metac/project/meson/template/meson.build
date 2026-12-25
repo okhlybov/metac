@@ -36,18 +36,20 @@ if site_pythonpath != ''
   gen_env.set('PYTHONPATH', site_pythonpath)
 endif
 
+# Register the generator script as a configure dependency so ninja reconfigures
+# and reruns it before evaluating compile edges whenever the script changes.
+if fs.exists(module_name + '.py')
+  fs.read(module_name + '.py')
+endif
+
 # The fragment and the sources it lists are consumed at configure time, so
 # the module is brought into existence right here - when the fragment is
 # missing, when the forced regeneration mode demands it, or in the auto mode
-# when any of the listed sources has disappeared - mirroring the resilience
-# of the cmake and scons backends
+# when Python is available (ensuring generated sources are always fresh before
+# ninja builds any dependent target).
 run_generator = not has_meson_file or regen_opt.enabled()
 if not run_generator and regen_opt.auto() and py.found()
-  foreach f : fs.read(meson_file).strip().split()
-    if not fs.exists(f)
-      run_generator = true
-    endif
-  endforeach
+  run_generator = true
 endif
 
 if run_generator
@@ -70,28 +72,10 @@ endforeach
 
 metac_sources = files(metac_file_names)
 
-need_generator = regen_opt.enabled() or (regen_opt.auto() and py.found())
-
-if need_generator
-  stamp_file = meson.current_build_dir() / (module_name + '.stamp')
-  module_gen = custom_target(
-    'metac-' + module_name + '-generate',
-    input: module_name + '.py',
-    output: module_name + '.stamp',
-    command: [py, '@INPUT@', module_name, '--backend=meson', stamp_file],
-    env: gen_env,
-    build_by_default: true,
-  )
-  metac_dep = declare_dependency(
-    sources: [metac_sources, module_gen],
-    include_directories: include_directories('.')
-  )
-else
-  metac_dep = declare_dependency(
-    sources: metac_sources,
-    include_directories: include_directories('.')
-  )
-endif
+metac_dep = declare_dependency(
+  sources: metac_sources,
+  include_directories: include_directories('.')
+)
 
 app_sources = []
 if fs.exists('@project@.c')

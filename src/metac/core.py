@@ -1370,18 +1370,33 @@ class Variable(Value):
     # Assigning to a field replaces its contents - recognized on a fully built
     # variable alone so the own attributes set during the construction are never
     # mistaken for the fields of the same spelling
-    if "block" in self.__dict__ and name not in self.__dict__:
+    if "block" in self.__dict__:
       subject = self.subject_type()
       fields = getattr(subject, "fields", None)
       if fields is not None and name in fields:
+        if name in self.__dict__:
+          raise AttributeError(f"field {name!r} of {subject} collides with Variable attribute {name!r}; use {self.name}.fields.{name} or {self.name}.field({name!r})")
         return self._assign(subject, _type(fields[name]), name, value)
     super().__setattr__(name, value)
+
+  @property
+  def fields(self):
+    """Collision-free accessor for declared fields (e.g. `v.fields.name`)."""
+    return _Fields(self)
+
+  def field(self, name):
+    """Return a member variable for the declared field `name` without attribute collisions."""
+    return getattr(self.fields, name)
 
   def _store(self, value):
     # Stores the value into this uninitialized slot: the expression-realized
     # types assign their copies inline, a bare pointer slot takes the plain
     # assignment, the composite values are copy constructed
     type = self.type
+    if isinstance(type, Indirection) and not _operable(type):
+      subject = self.subject_type()
+      if isinstance(subject, Indirection) and _operable(subject):
+        type = subject
     copy = getattr(type, "copy", None)
     if isinstance(copy, Macro):
       return copy(self, value)
@@ -1412,11 +1427,40 @@ class Variable(Value):
     return self.name
   
 
+class _Fields:
+  """Collision-free accessor for a C value's declared fields."""
+
+  def __init__(self, variable):
+    object.__setattr__(self, "_variable", variable)
+
+  def __getattr__(self, name):
+    if name.startswith("__"):
+      raise AttributeError(f"{type(self).__name__} object has no attribute {name!r}")
+    var = object.__getattribute__(self, "_variable")
+    subject = var.subject_type()
+    fields = getattr(subject, "fields", None)
+    if fields is not None and name in fields:
+      return var._member(fields[name], name)
+    raise AttributeError(f"{subject} exposes no field named {name!r}")
+
+  def __setattr__(self, name, value):
+    var = object.__getattribute__(self, "_variable")
+    subject = var.subject_type()
+    fields = getattr(subject, "fields", None)
+    if fields is not None and name in fields:
+      return var._assign(subject, _type(fields[name]), name, value)
+    raise AttributeError(f"{subject} exposes no field named {name!r}")
+
+
 def _trivial(type):
-  # Whether a value of the type is replaced by the plain assignment alone: the
-  # expression-realized types assign their copies inline, a bare pointer slot
-  # carries no operations of its own
-  return isinstance(getattr(type, "copy", None), Macro) or (isinstance(type, Indirection) and not _operable(type))
+  # A bare pointer slot carries no operations of its own and is replaced by plain assignment.
+  if isinstance(type, Indirection) and not _operable(type):
+    return True
+  # An owning (destructible) type always needs its copy operation even when realized as a macro
+  # (e.g. String), so resources are neither aliased nor leaked.
+  if getattr(type, "destructible", False):
+    return False
+  return isinstance(getattr(type, "copy", None), Macro)
 
 
 # The type operation with its leading parameter bound to the variable: the
@@ -1488,12 +1532,17 @@ class Block(Statement):
     else:
       self.names.add(str(name))
     x = type.variable(name)
-    if init is None or self.statements:
+    # Non-trivial values initialized from an existing lvalue or view must always go through
+    # _store() (copy construction) so resources are never shallow-aliased. Only an owned
+    # return Expression matching `type` may initialize directly in a declaration.
+    copy_init = init is not None and not _trivial(type) and not (isinstance(init, Expression) and _indifference(type, init.type) == 0)
+    in_place = init is not None and (bool(self.statements) or copy_init)
+    if init is None or in_place:
       self.declarations.append(x.definition)
     else:
       self.declarations.append(f"{x.type} {x.name} = {init}")
     self.bind(x)
-    if init is not None and self.statements:
+    if in_place:
       try:
         statement = x._store(init)
       except ValueError as e:

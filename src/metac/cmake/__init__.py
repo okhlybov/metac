@@ -40,6 +40,7 @@ class CMake:
     return self
   
   def __exit__(self, exc_type, exc_value, traceback):
+    metac.backend._record_exit(exc_type, exc_value)
     if self.module:
       self._generate(self.module)
     metac.module._build_context = self.__context
