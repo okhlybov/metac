@@ -14,7 +14,7 @@ class Counter(_StructRenderer, Multiset):
 
   @enforced
   def __init__(self, name: str, element: Coerce[Comparable], backend: Mapping = FlatMap, *args, algebraic_operations=True, dependencies=(), **kwargs):
-    super().__init__(name, element, *args, algebraic_operations=algebraic_operations, dependencies=(*dependencies, std.string_h, std.stdint_h), **kwargs)
+    super().__init__(name, element, *args, algebraic_operations=algebraic_operations, dependencies=(*dependencies, std.string_h, std._size_max_code), **kwargs)
     self._map = backend(
       self._decorate_component("map", abbreviate=True),
       std.size_t,
@@ -227,10 +227,10 @@ class Counter(_StructRenderer, Multiset):
         const size_t* v;
         assert(target);
         if(count == 0) return;
-        assert(count <= SIZE_MAX - target->total_size);
+        assert(count <= METAC_SIZE_MAX - target->total_size);
         v = (const size_t*){self._map.view(_target, m.element)};
         if(v) {{
-          assert(count <= SIZE_MAX - *v);
+          assert(count <= METAC_SIZE_MAX - *v);
           {self._map.set(_target, m.element, "*v + count")};
         }} else {{
           {self._map.set(_target, m.element, "count")};

@@ -7,6 +7,7 @@ from metac.module import Code, SystemHeader
 math_h = SystemHeader("math.h")
 tgmath_h = SystemHeader("tgmath.h")
 limits_h = SystemHeader("limits.h")
+float_h = SystemHeader("float.h")
 assert_h = SystemHeader("assert.h")
 stdio_h = SystemHeader("stdio.h")
 stddef_h = SystemHeader("stddef.h")
@@ -62,8 +63,55 @@ ptrdiff_t = _primitive("ptrdiff_t", dependencies=(stddef_h,))
 uintptr_t = _primitive("uintptr_t", dependencies=(stdint_h,))
 va_list = _primitive("va_list", dependencies=(stdarg_h,))
 
+
+# The integer avalanche mixer - the finalizer of the composed hashes (the floating point
+# ones below) on equal terms with the treap priorities and the hasher seeds of metac.random
+_hash_code = Code(dependencies=(metac.core._linkage_code, size_t), interface="""
+  /** @private */
+  METAC_STATIC_INLINE
+  size_t _metac_hash(size_t key) {
+    /*
+      Thomas Wang's mixing
+      http://web.archive.org/web/20071223173210/http://www.concentric.net/~Ttwang/tech/inthash.htm
+    */
+    if(sizeof(size_t) >= 8) {
+      key = (~key) + (key << 21);
+      key = key ^ (key >> 24);
+      key = (key + (key << 3)) + (key << 8);
+      key = key ^ (key >> 14);
+      key = (key + (key << 2)) + (key << 4);
+      key = key ^ (key >> 28);
+      key = key + (key << 31);
+    } else {
+      key = (key ^ 61) ^ (key >> 16);
+      key = key + (key << 3);
+      key = key ^ (key >> 4);
+      key = key * 0x27d4eb2d;
+      key = key ^ (key >> 15);
+    }
+    return key;
+  }
+""")
+
+
+# SIZE_MAX is a C99 arrival (along with its <stdint.h>) - the C90 code spells the same
+# constant through the width-agnostic complement, valid for every size_t out there
+_size_max_code = Code(dependencies=(size_t,), interface="""
+  /** @private */
+  #ifndef METAC_SIZE_MAX
+    #define METAC_SIZE_MAX (~(size_t)0)
+  #endif
+""")
+
+
+# Strict C90 throughout: no <stdint.h> types, no long long constants, no frexpl()/ldexpl()
+# (all C99) - so the floating point values are hashed through their decomposition into the
+# sign, the exponent and the mantissa digits rather than through the representation bits.
+# The decomposition is a pure function of the value, hence consistent with the equality on
+# every format including the ones without canonical bit patterns, and the mantissa digits
+# are folded 16 bits at a time - always fitting an unsigned long, whatever its width.
 _float_code = Code(
-  dependencies=(stddef_h, stdint_h, string_h, math_h, metac.core._linkage_code),
+  dependencies=(stddef_h, math_h, float_h, metac.core._linkage_code, _hash_code),
   interface="""
     /** @private */
     METAC_STATIC_INLINE
@@ -81,28 +129,42 @@ _float_code = Code(
 
     /** @private */
     METAC_STATIC_INLINE
-    size_t _metac_float_hash(float value) {
-      uint32_t bits;
-      if(value == 0.0f) return 0;
-      if(value != value) return (size_t)0x7fc00000UL;
-      memcpy(&bits, &value, sizeof(bits));
-      bits ^= bits >> 16;
-      bits *= 0x45d9f3bU;
-      bits ^= bits >> 16;
-      return (size_t)bits;
+    size_t _metac_float_fold(size_t hash, unsigned long digits) {
+      return (hash ^ (size_t)digits) * (size_t)0x01000193UL;
     }
 
     /** @private */
     METAC_STATIC_INLINE
     size_t _metac_double_hash(double value) {
-      uint64_t bits;
-      if(value == 0.0) return 0;
-      if(value != value) return (size_t)0x7ff8000000000000ULL;
-      memcpy(&bits, &value, sizeof(bits));
-      bits ^= bits >> 33;
-      bits *= 0xff51afd7ed558ccdULL;
-      bits ^= bits >> 33;
-      return (size_t)bits;
+      int exp = 0, i;
+      double x;
+      unsigned long digits;
+      size_t h;
+      if(value == 0.0) return 0; /* both zeros are equal */
+      if(value != value) return (size_t)0x7fc00000UL; /* all NaNs are equal */
+      if(value - value != 0.0) { /* the infinities: they equal themselves only */
+        return value > 0.0 ? (size_t)0x7ff00000UL : (size_t)0xfff00000UL;
+      }
+      x = frexp(value, &exp); /* |value| == x * 2^exp with |x| in [0.5, 1) */
+      h = x < 0.0 ? (size_t)0x632bea5bUL : 0; /* the sign */
+      if(x < 0.0) x = -x;
+      h += (size_t)exp * (size_t)0x9e3779b1UL; /* Knuth's multiplicative hashing of the exponent */
+      x += x; /* [1, 2) */
+      x -= 1.0; /* [0, 1) - the mantissa digits behind the implicit leading one */
+      for(i = 0; i < (DBL_MANT_DIG + 15) / 16; ++i) {
+        x *= 65536.0;
+        digits = (unsigned long)x; /* the next 16 mantissa digits */
+        x -= (double)digits;
+        h = _metac_float_fold(h, digits);
+      }
+      return _metac_hash(h);
+    }
+
+    /** @private */
+    METAC_STATIC_INLINE
+    size_t _metac_float_hash(float value) {
+      /* A float is exact as a double - the promotion keeps every bit and every class */
+      return _metac_double_hash(value);
     }
 
     /** @private */
@@ -122,20 +184,34 @@ _float_code = Code(
     /** @private */
     METAC_STATIC_INLINE
     size_t _metac_long_double_hash(long double value) {
-      int exp = 0;
-      long double frac;
-      uint64_t h;
+      int exp = 0, i;
+      long double x;
+      unsigned long digits;
+      size_t h;
       if(value == 0.0L) return 0;
-      if(value != value) return (size_t)0x7ff8000000000000ULL;
-      if(value > 0.0L && value - value != 0.0L) return (size_t)0x7ff0000000000000ULL;
-      if(value < 0.0L && value - value != 0.0L) return (size_t)0xfff0000000000000ULL;
-      frac = frexpl(value, &exp);
-      h = (uint64_t)(int64_t)ldexpl(frac, 53);
-      h ^= (uint64_t)(int64_t)exp * 0x9e3779b97f4a7c15ULL;
-      h ^= h >> 33;
-      h *= 0xff51afd7ed558ccdULL;
-      h ^= h >> 33;
-      return (size_t)h;
+      if(value != value) return (size_t)0x7fc00000UL;
+      if(value - value != 0.0L) {
+        return value > 0.0L ? (size_t)0x7ff00000UL : (size_t)0xfff00000UL;
+      }
+      h = value < 0.0L ? (size_t)0x632bea5bUL : 0;
+      x = value < 0.0L ? -value : value;
+      /* C90 offers no frexpl(): the value is normalized into [1, 2) by the exact
+         power-of-two scalings, coarse to fine */
+      while(x >= 18446744073709551616.0L) { x /= 18446744073709551616.0L; exp += 64; }
+      while(x < 5.42101086242752217003726400434970855712890625e-20L) { x *= 18446744073709551616.0L; exp -= 64; }
+      while(x >= 256.0L) { x /= 256.0L; exp += 8; }
+      while(x < 0.00390625L) { x *= 256.0L; exp -= 8; }
+      while(x >= 2.0L) { x /= 2.0L; ++exp; }
+      while(x < 1.0L) { x *= 2.0L; --exp; }
+      h += (size_t)exp * (size_t)0x9e3779b1UL;
+      x -= 1.0L;
+      for(i = 0; i < (LDBL_MANT_DIG + 15) / 16; ++i) {
+        x *= 65536.0L;
+        digits = (unsigned long)x;
+        x -= (long double)digits;
+        h = _metac_float_fold(h, digits);
+      }
+      return _metac_hash(h);
     }
   """
 )

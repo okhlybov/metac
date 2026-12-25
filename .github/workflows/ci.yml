@@ -38,12 +38,22 @@ jobs:
             preset: make-Debug
             cc: cc
             cxx: c++
-          - name: linux-gcc-c99-pedantic
+          # The README promise: the generated code is strict ANSI C (ISO C90). -pedantic-errors
+          # makes every dialect deviation fatal; the explicit promotions turn the qualifier
+          # mishandling fatal too - GCC keeps those constraint violations at the warning
+          # level in C90 mode and they would otherwise pass the build unnoticed
+          - name: linux-gcc-c90-pedantic
             os: ubuntu-latest
             preset: make-Debug
             cc: gcc
             cxx: g++
-            cflags: "-std=c99 -pedantic-errors"
+            cflags: "-std=c90 -pedantic-errors -Werror=incompatible-pointer-types -Werror=discarded-qualifiers -Werror=duplicate-decl-specifier -Werror=implicit-function-declaration"
+          - name: linux-clang-c90-pedantic
+            os: ubuntu-latest
+            preset: make-Debug
+            cc: clang
+            cxx: clang++
+            cflags: "-std=c90 -pedantic-errors -Werror=incompatible-pointer-types -Werror=incompatible-pointer-types-discards-qualifiers -Werror=duplicate-decl-specifier -Werror=implicit-function-declaration"
           - name: windows-msvc
             os: windows-latest
             preset: vs2026-Debug            
@@ -62,7 +72,9 @@ jobs:
         run: python -m pip install -e .
 
       - name: Python-side trait tests
-        run: python -c "import metac.test.test_traits"
+        run: |
+          python -c "import metac.test.test_traits"
+          python -c "import metac.test.test_indirection"
 
       - name: Scaffold the test suites
         run: |
@@ -82,6 +94,50 @@ jobs:
           cmake --preset ${{ matrix.preset }}
           cmake --build --preset ${{ matrix.preset }}
           ctest --preset ${{ matrix.preset }} --output-on-failure
+
+  # The README promise is about the whole catalog, not about the few element kinds the
+  # two suites exercise: this renders every container family over every element kind and
+  # compiles the result - the C90 kinds in the strict ISO C90 mode, the inherently C99
+  # ones (the complex numbers included) as strict C99 - so a dialect deviation anywhere
+  # in the generator fails the build
+  conformance:
+    name: C conformance sweep / ${{ matrix.cc }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cc: gcc
+            c90flags: "-std=c90 -pedantic-errors -Werror=incompatible-pointer-types -Werror=discarded-qualifiers -Werror=duplicate-decl-specifier -Werror=implicit-function-declaration"
+          - cc: clang
+            c90flags: "-std=c90 -pedantic-errors -Werror=incompatible-pointer-types -Werror=incompatible-pointer-types-discards-qualifiers -Werror=duplicate-decl-specifier -Werror=implicit-function-declaration"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install generator
+        run: python -m pip install -e .
+
+      - name: Render the sweep
+        run: python -m metac.conformance build/conformance
+
+      - name: Compile the C90 modules
+        run: |
+          set -e
+          for f in build/conformance/c90/*/*_auto*.c; do
+            ${{ matrix.cc }} ${{ matrix.c90flags }} -fsyntax-only -I "$(dirname "$f")" "$f" || { echo "FAILED: $f"; exit 1; }
+          done
+
+      - name: Compile the C99 modules
+        run: |
+          set -e
+          for f in build/conformance/c99/*/*_auto*.c; do
+            ${{ matrix.cc }} -std=c99 -pedantic-errors -fsyntax-only -I "$(dirname "$f")" "$f" || { echo "FAILED: $f"; exit 1; }
+          done
 
   # Build-system integration smoke: scaffold a sample project through every
   # supported backend and take it through configure/build/run.
@@ -143,7 +199,9 @@ jobs:
         run: python -m pip install -e .
 
       - name: Python-side trait tests
-        run: python -c "import metac.test.test_traits"
+        run: |
+          python -c "import metac.test.test_traits"
+          python -c "import metac.test.test_indirection"
 
       - name: Generate both test suites
         run: |

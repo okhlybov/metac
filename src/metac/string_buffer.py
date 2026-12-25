@@ -1,6 +1,6 @@
 import metac.std as std
 import metac.memory
-from metac.string import String, _va_copy_code
+from metac.string import String, _va_copy_code, _vformat_code
 from metac.tiered_vector import Vector as TieredVector
 from metac.variant import Variant
 from metac.core import Composite, _StructRenderer, Indirection, inout
@@ -318,7 +318,7 @@ class Buffer(_StructRenderer, Composite):
     with self.method(std.int, ("push", "format", "args"), {"target": inout(self), "format": Indirection(std.char, constant=True), "args": std.va_list},
       constraint=lambda: self.formatting_operations,
       optional_group="formatting_operations",
-      dependencies=(std.stdio_h, std.stdarg_h, _va_copy_code),
+      dependencies=(std.stdio_h, std.stdarg_h, _va_copy_code, _vformat_code),
       brief="Push formatted output from va_list into buffer",
       description="""
         Formats the output according to the format string and va_list and appends it to the buffer.
@@ -328,7 +328,7 @@ class Buffer(_StructRenderer, Composite):
         @param[in] args the variable arguments list
         @return number of characters written, or negative on encoding error
 
-        @note This function relies on the C library `vsnprintf()` function and unconditionally returns -1 when it is missing.
+        @note The output is sized with the C99 `vsnprintf` wherever the C library provides it; the strictly ISO C90 ones, which have neither it nor any other way to measure the formatted text, route the output through a temporary file instead.
       """) as m:
       m.code = lambda m: f"""
         #if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
@@ -366,11 +366,15 @@ class Buffer(_StructRenderer, Composite):
           }}
           return size;
         #else
-          (void)target;
-          (void)format;
-          (void)args;
-          assert(0 && "string buffer formatting requires vsnprintf support");
-          return -1;
+          int size;
+          char* buf;
+          assert(target);
+          assert(format);
+          buf = _metac_vformat(format, args, &size);
+          if(!buf) return -1;
+          {self.push_slice("target", "buf", "(size_t)size")};
+          free(buf);
+          return size;
         #endif
       """
 

@@ -127,23 +127,24 @@ class Container(Parametrizable, Composite):
     return self.element.comparable
 
 
-_ceil_power2 = Code(dependencies=(std.size_t, std.stdint_h, _linkage_code), definitions="""
+_ceil_power2 = Code(dependencies=(std.size_t, std.limits_h, _linkage_code), definitions="""
   METAC_EXTERN
   size_t _metac_ceil_power2(size_t value);
 """, implementation="""
   size_t _metac_ceil_power2(size_t value) {
+    /* The shift counts derive from the word width so one straight-line body serves the
+       32- and 64-bit targets alike - C90 gives the preprocessor no SIZE_MAX to ask, and
+       the largest shift is half the word so no target sees the full-width one. The width
+       is a compile-time constant, the counts fold away exactly like the literal ones did */
+    const unsigned bits = (unsigned)sizeof(size_t) * CHAR_BIT;
     if(value == 0) return 1;
     --value;
-    value |= value >> 1;
-    value |= value >> 2;
-    value |= value >> 4;
-    value |= value >> 8;
-    value |= value >> 16;
-    /* A preprocessor conditional rather than a runtime test: the 32-bit
-       targets reject the shift by the full word width outright */
-    #if SIZE_MAX > 0xFFFFFFFFu
-      value |= value >> 32;
-    #endif
+    value |= value >> (bits / 2);
+    value |= value >> (bits / 4);
+    value |= value >> (bits / 8);
+    value |= value >> (bits / 16);
+    value |= value >> (bits / 32);
+    value |= value >> (bits / 64);
     return ++value;
   }
 """)

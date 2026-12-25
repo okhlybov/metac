@@ -144,7 +144,7 @@ class Range(_Range, Forward):
       struct {self.name} {{
         {self._set_range.name} set_r; /**< @private */
         {self._col_range.name} val_r; /**< @private */
-        const {self.index}* cur_index; /**< @private */
+        {self.index.view_type} cur_index; /**< @private */
         int valid; /**< @private */
         int single_key; /**< @private */
       }};
@@ -211,7 +211,7 @@ class Range(_Range, Forward):
       m.code = lambda m: f"""
         assert(target);
         assert(target->valid);
-        return (const {self.index}*)target->cur_index;
+        return target->cur_index;
       """
 
     with self.method(self.index, ("index", "front"), {"target": self}, constraint=lambda: self.index.copyable, brief="Get front index",

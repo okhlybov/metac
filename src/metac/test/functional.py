@@ -21,7 +21,7 @@ assert not unary.orderable
 assert unary.comparable and unary.hashable
 assert internal.internal
 assert any("typedef int (*unary_op)(int);" in c for c in unary._header_declarations)
-assert any("typedef void (*void_op)();" in c for c in noarg._header_declarations)
+assert any("typedef void (*void_op)(void);" in c for c in noarg._header_declarations)  # the prototype spelling - the bare () is obsolescent since C90
 assert not any("internal_op" in c for c in internal._header_declarations)
 assert any("typedef int (*internal_op)(int);" in c for c in internal._source_declarations)
 
@@ -31,7 +31,7 @@ helpers = Code(
     extern int functional_calls;
     METAC_STATIC_INLINE int functional_double(int x) { return x*2; }
     METAC_STATIC_INLINE int functional_negate(int x) { return -x; }
-    METAC_STATIC_INLINE void functional_touch() { ++functional_calls; }
+    METAC_STATIC_INLINE void functional_touch(void) { ++functional_calls; }
     METAC_STATIC_INLINE int functional_apply(unary_op f, int x) { return f(x); }
   """,
   implementation="""

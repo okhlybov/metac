@@ -174,7 +174,7 @@ class String(_AliasRenderer, Indirection, Assignable, Sequential):
     with self.method(std.int, ("format", "args"), {"target": inout(Indirection(self)), "format": Indirection(std.char, constant=True), "args": std.va_list},
       constraint=lambda: self.formatting_operations,
       optional_group="formatting_operations",
-      dependencies=(std.stdio_h, std.stdarg_h, _va_copy_code),
+      dependencies=(std.stdio_h, std.stdarg_h, _va_copy_code, _vformat_code),
       brief="Format output into string from va_list",
       description="""
         Formats the output according to the format string and variable arguments list,
@@ -185,8 +185,8 @@ class String(_AliasRenderer, Indirection, Assignable, Sequential):
         @param[in] format the format string
         @param[in] args the variable arguments list
         @return number of characters written, or negative on encoding error
-        
-        @note This function relies on the C library `vsnprintf` function and unconditionally returns -1 when it is missing.
+
+        @note The output is sized with the C99 `vsnprintf` wherever the C library provides it; the strictly ISO C90 ones, which have neither it nor any other way to measure the formatted text, route the output through a temporary file instead.
       """) as m:
       m.code = """
         #if defined(METAC_HAS_VSNPRINTF) || defined(METAC_HAS_VSCPRINTF)
@@ -213,18 +213,19 @@ class String(_AliasRenderer, Indirection, Assignable, Sequential):
           #else
             vsprintf(buf, format, args);
           #endif
-          if(*target && *target != _metac_empty_string) {
-            free(*target);
-          }
-          *target = buf;
-          return len;
         #else
-          (void)target;
-          (void)format;
-          (void)args;
-          assert(0 && "string formatting requires vsnprintf() support");
-          return -1;
+          int len;
+          char* buf;
+          assert(target);
+          assert(format);
+          buf = _metac_vformat(format, args, &len);
+          if(!buf) return -1;
         #endif
+        if(*target && *target != _metac_empty_string) {
+          free(*target);
+        }
+        *target = buf;
+        return len;
       """
 
     with self.method(std.int, "format", {"target": inout(Indirection(self)), "format": Indirection(std.char, constant=True)},
@@ -243,7 +244,7 @@ class String(_AliasRenderer, Indirection, Assignable, Sequential):
         @param[in] format the format string
         @return number of characters written, or negative on encoding error
 
-        @note This function relies on the C library `vsnprintf` function and unconditionally returns -1 when it is missing.
+        @note The output is sized with the C99 `vsnprintf` wherever the C library provides it; the strictly ISO C90 ones, which have neither it nor any other way to measure the formatted text, route the output through a temporary file instead.
       """) as m:
       m.code = lambda: f"""
         int len;
@@ -289,6 +290,42 @@ _va_copy_code = Code(dependencies=(std.stdarg_h, std.stdio_h, std.string_h, meta
       #define va_copy(d, s) memcpy(&(d), &(s), sizeof(va_list))
     #endif
   #endif
+""")
+
+
+# The strict ISO C90 route of the formatted output. vsnprintf() is a C99 arrival and C90
+# offers no portable way to measure or to bound the formatted text beforehand, while the
+# variable argument list cannot be walked twice either (va_copy() is C99 as well) - so the
+# text is formatted exactly once into a temporary file, the one unbounded sink the C90
+# library provides, and read back from there
+_vformat_code = Code(dependencies=(std.stdio_h, std.stdarg_h, std.string_h, std.stdlib_h, metac.core._linkage_code, metac.memory._allocate_code), interface="""
+  /** @private */
+  METAC_EXTERN char* _metac_vformat(const char* format, va_list args, int* length);
+""", implementation="""
+  char* _metac_vformat(const char* format, va_list args, int* length) {
+    FILE* file;
+    char* buf;
+    int count;
+    file = tmpfile();
+    if(!file) return NULL;
+    count = vfprintf(file, format, args);
+    /* The rewind doubles as the file positioning the read after a write demands */
+    rewind(file);
+    if(count < 0) {
+      fclose(file);
+      return NULL;
+    }
+    buf = (char*)_metac_malloc((size_t)count + 1);
+    if(fread(buf, 1, (size_t)count, file) != (size_t)count) {
+      free(buf);
+      fclose(file);
+      return NULL;
+    }
+    fclose(file);
+    buf[count] = '\\0';
+    *length = count;
+    return buf;
+  }
 """)
 
 

@@ -2,6 +2,7 @@ import functools
 import metac.core
 import metac.std as std
 from metac.module import Entity, Code
+from metac.std import _hash_code as hash # the shared integer avalanche mixer
 
 
 #
@@ -12,36 +13,6 @@ class StaticSeeder(Entity):
     super().__init__()
     self.seed = value
   
-
-#
-hash = Code(dependencies=(metac.core._linkage_code, std.size_t), interface="""
-  /** @private */
-  METAC_STATIC_INLINE
-  size_t _metac_hash(size_t key) {
-    /*
-      Thomas Wang's mixing
-      http://web.archive.org/web/20071223173210/http://www.concentric.net/~Ttwang/tech/inthash.htm
-    */
-    if(sizeof(size_t) >= 8) {
-      key = (~key) + (key << 21);
-      key = key ^ (key >> 24);
-      key = (key + (key << 3)) + (key << 8);
-      key = key ^ (key >> 14);
-      key = (key + (key << 2)) + (key << 4);
-      key = key ^ (key >> 28);
-      key = key + (key << 31);
-    } else {
-      key = (key ^ 61) ^ (key >> 16);
-      key = key + (key << 3);
-      key = key ^ (key >> 4);
-      key = key * 0x27d4eb2d;
-      key = key ^ (key >> 15);
-    }
-    return key;  
-  }
-""")
-
-
 @functools.cache
 class RandomSeeder(Code):
 
@@ -59,16 +30,23 @@ class RandomSeeder(Code):
     """, implementation="""
       size_t _metac_seed = 1;
       #include <time.h>
-      #ifdef _WIN32
+      /* The process identity salts the seed wherever the platform exposes it - the strictly
+         conforming builds (and the platforms outside both camps) go with the ISO C sources
+         alone rather than pull a non-standard header in */
+      #if defined(_WIN32)
         #include <process.h>
         #if defined(METAC_MSVC) || defined(__POCC__)
           #define _metac_getpid() ((unsigned)_getpid())
         #else
           #define _metac_getpid() ((unsigned)getpid())
         #endif
-      #else
+      #elif (defined(__unix__) || defined(__unix) || defined(__APPLE__)) && \
+            (!defined(__STRICT_ANSI__) || defined(_POSIX_VERSION) || defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) || \
+             defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE))
         #include <unistd.h>
         #define _metac_getpid() ((unsigned)getpid())
+      #else
+        #define _metac_getpid() 0u
       #endif
       #if defined(__cplusplus)
         namespace {
@@ -138,7 +116,7 @@ class RandomSeeder(Code):
       #if defined(_WIN32) && (defined(__POCC__) || defined(METAC_MSVC) || defined(__BORLANDC__) || defined(__TURBOC__) || defined(__DMC__) || defined(__SC__) || defined(__LCC__))
         __cdecl
       #endif
-      _metac_randomize_seed() {
+      _metac_randomize_seed(void) {
         _metac_seed = (size_t)_metac_entropy_word();
         if(sizeof(size_t) > sizeof(unsigned)) {
           _metac_seed <<= (sizeof(size_t) - sizeof(unsigned))*CHAR_BIT;

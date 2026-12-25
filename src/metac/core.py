@@ -1552,29 +1552,68 @@ class Block(Statement):
 
 
 #
+def _const_qualified(spelling):
+  # const-qualifies the type a base spelling names: the qualifier follows the asterisks
+  # when the base is itself a pointer (char* -> char* const) and precedes the specifiers
+  # otherwise (unsigned -> const unsigned); an already qualified spelling is kept as is
+  stripped = spelling.rstrip()
+  if stripped.endswith("const"):
+    return spelling
+  i = stripped.rfind("*")
+  if i >= 0:
+    return f"{spelling[:i]}* const{spelling[i+1:]}"
+  return f"const {spelling}"
+
+
+#
 class Indirection(Type):
 
-  def __init__(self, type, *args, indirection=1, constant=None, **kwargs):
+  def __init__(self, type, *args, indirection=1, constant=None, levels=(), **kwargs):
     super().__init__(*args, **kwargs)
+    # The const-qualified levels of the pointer chain counted from the base type: 0 is
+    # the base itself, n is the n-th pointer. A lone flag cannot spell the chains built
+    # over a pointer base - char* const* (a pointer to a const char*) and const char**
+    # (a pointer to a const char) differ by the level the qualifier sits at, and the
+    # plain prefixing of the spelling yields the latter where the former is meant
+    self._const_levels = set(levels)
     if isinstance(t := _type(type), Indirection):
       self.type = t.type
       self.indirection = indirection + t.indirection
-      self.constant = t.constant if constant is None else constant
+      self._const_levels.update(t._const_levels)
+      if constant is not None:
+        # The pointers constructed over t point at t as a whole, so the qualifier lands
+        # on the outermost level of t - a pointer, unless t is the bare base itself
+        self._qualify(t.indirection, constant)
     else:
       self.type = t
       self.indirection = indirection
-      self.constant = True if constant is True else False
+      self._qualify(0, constant is True)
     self.origin = t # The type the indirection is built over - kept through the collapse of the nested indirections
     self.dependencies.add(self.type)
-      
+
+  def _qualify(self, level, value):
+    if value:
+      self._const_levels.add(level)
+    else:
+      self._const_levels.discard(level)
+
+  @property
+  def constant(self):
+    # Whether the base type is const-qualified
+    return 0 in self._const_levels
+
   def __str__(self):
-    base = str(self.type)
-    prefix = base if (not self.constant or base.startswith("const ")) else f"const {base}" # A guard against double const injection for bare const-primitive types
-    return prefix + "*" * self.indirection
+    spelling = str(self.type)
+    if self.constant:
+      spelling = _const_qualified(spelling)
+    for level in range(1, self.indirection + 1):
+      spelling += "*" + (" const" if level in self._const_levels else "")
+    return spelling
 
   #
   def constness(self, value):
-    return Indirection(self.type, indirection=self.indirection, constant=value)
+    # Replaces the qualification of the base keeping the qualifications of the pointer levels
+    return Indirection(self.type, indirection=self.indirection, constant=value, levels=self._const_levels - {0})
   
   #
   def variable(self, name):
@@ -1791,7 +1830,8 @@ class Functional(Primitive, _Functional, _Parametrized, _VisibilityManager):
         params = [str(t) for t in self.parameters.values()]
         if self.variadic:
           params.append("...")
-        params_str = ", ".join(params)
+        # (void) rather than the obsolescent non-prototype () - see _declaration_c
+        params_str = ", ".join(params) or "void"
         stream.append(f"typedef {self._result_c} (*{self.name})({params_str});\n")
 
   @property
@@ -1893,7 +1933,9 @@ class Function(_Functional, _Parametrized, _VisibilityManager):
       params = [str(t) for t in self.parameters.values()]
     if self.variadic:
       params.append("...")
-    return "%s %s(%s)" % (self._result_c, self.name, ", ".join(params))
+    # The bare () of a parameterless function is a non-prototype declaration - legal but
+    # obsolescent since C90 and gone in C23 - so the prototype spelling is used instead
+    return "%s %s(%s)" % (self._result_c, self.name, ", ".join(params) if params or self.variadic else "void")
 
   @property
   def _body_c(self):

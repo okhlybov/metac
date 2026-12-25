@@ -6,7 +6,7 @@ from metac.module import Code
 
 
 _allocate_code = Code(
-  dependencies=(std.stdlib_h, std.assert_h, std.stdint_h, metac.core._linkage_code),
+  dependencies=(std.stdlib_h, std.assert_h, std._size_max_code, metac.core._linkage_code),
   interface="""
     /** @private */
     METAC_EXTERN void* _metac_malloc(size_t size);
@@ -39,7 +39,7 @@ _allocate_code = Code(
       /* calloc() rejects the wrapping product itself - the plain malloc path must
          check the multiplication before performing it, else a huge count wraps
          around to a small allocation and overflows it at first write */
-      if(size != 0 && count > SIZE_MAX / size) {
+      if(size != 0 && count > METAC_SIZE_MAX / size) {
         assert(0 && "allocation size overflow");
         abort();
       }
